@@ -195,14 +195,36 @@ func runAntigravity(ctx context.Context, runner aiCommandRunner, p AIProviderCon
 		return "", nil, "", err
 	}
 	args := buildAntigravityCLIArgs(model, effort, schemaPath)
-	out, diagnostic, err := runner.Run(ctx, executable, args, stdin, "")
+	execCtx := ctx
+	if p.analysisOnly {
+		execCtx = withAIMedia(ctx, nil)
+	}
+	workDir := ""
+	_, _, isBridge := parseCLIBridgeExecutable(executable)
+	if !isBridge && !p.analysisOnly && mediaFrom(execCtx) != nil {
+		if tmpDir, tmpErr := os.MkdirTemp("", "ontech-agy-*"); tmpErr == nil {
+			workDir = tmpDir
+			defer os.RemoveAll(workDir)
+		}
+	}
+	out, diagnostic, err := runner.Run(execCtx, executable, args, stdin, workDir)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
 			return "", nil, "", AIExecutionError{Code: "AI_CLI_ACCESS_DENIED", Public: "서버 실행 계정에 Antigravity CLI 실행 권한이 없습니다."}
 		}
 		return "", nil, "", antigravityFailure(ctx, append(diagnostic, out...))
 	}
-	return parseAntigravityResponse(out)
+	text, structured, observed, parseErr := parseAntigravityResponse(out)
+	if parseErr == nil && !isBridge && !p.analysisOnly {
+		if media := mediaFrom(execCtx); media != nil {
+			profileDir := currentCLIProfile()
+			if profileDir == "" {
+				profileDir, _ = os.UserHomeDir()
+			}
+			_ = collectAntigravityImages(out, profileDir, workDir, media)
+		}
+	}
+	return text, structured, observed, parseErr
 }
 
 func (x *defaultAIExecutor) executeAntigravity(ctx context.Context, p AIProviderConfig, m AIModelConfig, effort string, messages []AIWireMessage) (AIExecutionResult, error) {

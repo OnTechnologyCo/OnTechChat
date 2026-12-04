@@ -61,6 +61,9 @@ func (a *App) prepareAIMedia(owner, room string, before int64) (*aiMedia, error)
 			if !ok || f.RoomID != room {
 				continue
 			}
+			if m.UserID == "" || m.AgentJobID != "" || m.AIRequestID != "" {
+				passedTurnBoundary = true
+			}
 			if len(media.Inputs) >= 4 {
 				break
 			}
@@ -168,6 +171,209 @@ func codexMediaHome(executable string) string {
 	}
 	return filepath.Join(p, ".codex")
 }
+func parseWebPDimensions(data []byte) (int, int, bool) {
+	if len(data) < 30 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		return 0, 0, false
+	}
+	chunk := string(data[12:16])
+	switch chunk {
+	case "VP8X":
+		if len(data) < 30 {
+			return 0, 0, false
+		}
+		w := 1 + (int(data[24]) | int(data[25])<<8 | int(data[26])<<16)
+		h := 1 + (int(data[27]) | int(data[28])<<8 | int(data[29])<<16)
+		return w, h, w > 0 && h > 0
+	case "VP8 ":
+		if len(data) < 30 || data[23] != 0x9d || data[24] != 0x01 || data[25] != 0x2a {
+			return 0, 0, false
+		}
+		w := int(data[26]) | (int(data[27])&0x3f)<<8
+		h := int(data[28]) | (int(data[29])&0x3f)<<8
+		return w, h, w > 0 && h > 0
+	case "VP8L":
+		if len(data) < 25 || data[20] != 0x2f {
+			return 0, 0, false
+		}
+		bits := uint32(data[21]) | uint32(data[22])<<8 | uint32(data[23])<<16 | uint32(data[24])<<24
+		w := int(bits&0x3fff) + 1
+		h := int((bits>>14)&0x3fff) + 1
+		return w, h, w > 0 && h > 0
+	}
+	return 0, 0, false
+}
+
+func decodeValidatedGeneratedImage(data []byte) (string, bool) {
+	if len(data) == 0 || len(data) > 20<<20 {
+		return "", false
+	}
+	if cfg, format, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+		if (format == "png" || format == "jpeg" || format == "gif") && cfg.Width >= 1 && cfg.Height >= 1 && int64(cfg.Width)*int64(cfg.Height) <= 40000000 {
+			return "image/" + format, true
+		}
+	}
+	if w, h, ok := parseWebPDimensions(data); ok && w >= 1 && h >= 1 && int64(w)*int64(h) <= 40000000 {
+		return "image/webp", true
+	}
+	return "", false
+}
+
+func appendValidatedGeneratedImage(media *aiMedia, data []byte) error {
+	if media == nil {
+		return nil
+	}
+	mime, ok := decodeValidatedGeneratedImage(data)
+	if !ok {
+		return bad("생성 이미지 형식을 확인하지 못했습니다.")
+	}
+	sum := sha256.Sum256(data)
+	for _, existing := range media.Generated {
+		if sha256.Sum256(existing.Data) == sum {
+			return nil
+		}
+	}
+	if len(media.Generated) >= 4 {
+		return bad("한 요청의 생성 이미지 한도는 4개입니다.")
+	}
+	media.Generated = append(media.Generated, aiGeneratedImage{Data: data, MIME: mime})
+	return nil
+}
+
+func isSafeAntigravityConvID(id string) bool {
+	if len(id) < 16 || len(id) > 80 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func extractAntigravityConversationIDs(out []byte) []string {
+	seen := map[string]struct{}{}
+	ids := []string{}
+	add := func(raw string) {
+		id := strings.TrimSpace(raw)
+		if !isSafeAntigravityConvID(id) {
+			return
+		}
+		if _, exists := seen[id]; exists {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	for _, line := range bytes.Split(out, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		var env struct {
+			ConversationID string `json:"conversation_id"`
+			Result         *struct {
+				ConversationID string `json:"conversation_id"`
+			} `json:"result"`
+			StepUpdate *struct {
+				ConversationID string `json:"conversation_id"`
+				SubagentInfo   *struct {
+					Subagents []struct {
+						ConversationID string `json:"conversation_id"`
+					} `json:"subagents"`
+				} `json:"subagent_info"`
+			} `json:"step_update"`
+		}
+		if json.Unmarshal(line, &env) != nil {
+			continue
+		}
+		add(env.ConversationID)
+		if env.Result != nil {
+			add(env.Result.ConversationID)
+		}
+		if env.StepUpdate != nil {
+			add(env.StepUpdate.ConversationID)
+			if env.StepUpdate.SubagentInfo != nil {
+				for _, sub := range env.StepUpdate.SubagentInfo.Subagents {
+					add(sub.ConversationID)
+				}
+			}
+		}
+	}
+	return ids
+}
+
+func hasGeneratedImageExt(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return true
+	default:
+		return false
+	}
+}
+
+func collectImagesFromScopedDir(dir string, media *aiMedia) {
+	if media == nil || strings.TrimSpace(dir) == "" {
+		return
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if path != dir && strings.EqualFold(d.Name(), ".system_generated") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.EqualFold(d.Name(), "schema.json") || !hasGeneratedImageExt(d.Name()) {
+			return nil
+		}
+		if len(media.Generated) >= 4 {
+			return filepath.SkipAll
+		}
+		fi, err := os.Lstat(path)
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() <= 0 || fi.Size() > 20<<20 {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		_ = appendValidatedGeneratedImage(media, data)
+		return nil
+	})
+}
+
+func collectAntigravityImages(out []byte, profileDir, workDir string, media *aiMedia) error {
+	if media == nil {
+		return nil
+	}
+	if strings.TrimSpace(profileDir) != "" {
+		brainRoot := filepath.Join(profileDir, ".gemini", "antigravity-cli", "brain")
+		for _, convID := range extractAntigravityConversationIDs(out) {
+			if dir, err := resolveAgentPath(brainRoot, convID, false); err == nil {
+				collectImagesFromScopedDir(dir, media)
+			}
+		}
+	}
+	if strings.TrimSpace(workDir) != "" {
+		collectImagesFromScopedDir(workDir, media)
+	}
+	return nil
+}
+
 func collectCodexImages(out []byte, home string, media *aiMedia) error {
 	if media == nil {
 		return nil
@@ -198,7 +404,7 @@ func collectCodexImages(out []byte, home string, media *aiMedia) error {
 	if e != nil {
 		return e
 	}
-	defer os.RemoveAll(dir) // Only this fresh CLI thread\'s generated outputs; user/project files are never removed.
+	defer os.RemoveAll(dir) // Only this fresh CLI thread's generated outputs; user/project files are never removed.
 	for _, f := range files {
 		if f.IsDir() {
 			continue
@@ -211,18 +417,13 @@ func collectCodexImages(out []byte, home string, media *aiMedia) error {
 		if e != nil || !info.Mode().IsRegular() || info.Size() > 20<<20 {
 			return bad("생성 이미지 크기 또는 경로가 올바르지 않습니다.")
 		}
-		if len(media.Generated) >= 4 {
-			return bad("한 요청의 생성 이미지 한도는 4개입니다.")
-		}
 		data, e := os.ReadFile(path)
 		if e != nil {
 			return e
 		}
-		cfg, format, e := image.DecodeConfig(bytes.NewReader(data))
-		if e != nil || (format != "png" && format != "jpeg") || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width)*int64(cfg.Height) > 40000000 {
-			return bad("생성 이미지 형식을 확인하지 못했습니다.")
+		if e := appendValidatedGeneratedImage(media, data); e != nil {
+			return e
 		}
-		media.Generated = append(media.Generated, aiGeneratedImage{data, "image/" + format})
 	}
 	return nil
 }
@@ -244,8 +445,13 @@ func (a *App) saveAIImages(st *State, owner, room, job, request string, images [
 		hash := sha256.Sum256(img.Data)
 		id := randomID()
 		ext := ".png"
-		if img.MIME == "image/jpeg" {
+		switch img.MIME {
+		case "image/jpeg":
 			ext = ".jpg"
+		case "image/gif":
+			ext = ".gif"
+		case "image/webp":
+			ext = ".webp"
 		}
 		f := Attachment{ID: id, RoomID: room, UserID: owner, Name: "AI-image-" + id[:8] + ext, MIME: img.MIME, Size: int64(len(img.Data)), SHA256: hex.EncodeToString(hash[:]), Created: now()}
 		path := filepath.Join(a.cfg.DataDir, "files", id)

@@ -3,7 +3,9 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -142,5 +144,129 @@ func TestCLIResponseResilience(t *testing.T) {
 	// 4. Unknown privileged JSON field still rejected
 	if _, err := decodeAgentTurn([]byte(`{"final":"","tool_calls":[{"id":"1","name":"workspace.list","owner_id":"bad"}]}`)); err == nil {
 		t.Fatal("unknown JSON field was accepted")
+	}
+}
+
+func TestAntigravityBridgeAndDirectImageCollection(t *testing.T) {
+	t.Cleanup(func() {
+		activeCLIBridge.mu.Lock()
+		activeCLIBridge.port = 0
+		activeCLIBridge.secret = ""
+		activeCLIBridge.username = ""
+		activeCLIBridge.providers = nil
+		activeCLIBridge.mu.Unlock()
+	})
+	pngBytes := mediaPNG(t)
+	a, s, _, _, _ := testApp(t)
+	secret := strings.Repeat("b2", 32)
+	cfgPath := cliBridgeConfigPath(a.cfg.DataDir)
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	rawCfg, _ := json.Marshal(cliBridgeFileConfig{Enabled: true, Secret: secret, UserSID: "S-1-5-21-1-2-3-1002", Username: "desktop-user"})
+	if err := os.WriteFile(cfgPath, rawCfg, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	mockTray := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-OnTech-Bridge-Secret") != secret {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		reply := `{"event":"result","result":{"status":"SUCCESS","response":"이미지를 생성했습니다."}}` + "\n"
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"stdout_b64": base64.StdEncoding.EncodeToString([]byte(reply)),
+			"stderr_b64": "",
+			"exit_code":  0,
+			"images": []map[string]string{
+				{"mime": "image/png", "data_b64": base64.StdEncoding.EncodeToString(pngBytes)},
+				{"mime": "image/png", "data_b64": base64.StdEncoding.EncodeToString(pngBytes)}, // duplicate ignored
+				{"mime": "image/png", "data_b64": base64.StdEncoding.EncodeToString([]byte("not-an-image"))},
+			},
+		})
+	}))
+	defer mockTray.Close()
+	u, _ := url.Parse(mockTray.URL)
+	port, _ := strconv.Atoi(u.Port())
+
+	regBody, _ := json.Marshal(map[string]any{
+		"port":      port,
+		"username":  "desktop-user",
+		"providers": map[string]string{"antigravity_cli": `C:\Users\demo\AppData\Local\agy\bin\agy.exe`},
+	})
+	regReq, _ := http.NewRequest("POST", s.URL+"/api/internal/cli-bridge/register", bytes.NewReader(regBody))
+	regReq.Header.Set("Content-Type", "application/json")
+	regReq.Header.Set("X-OnTech-Request", "1")
+	regReq.Header.Set("X-OnTech-Bridge-Secret", secret)
+	regResp, err := s.Client().Do(regReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	regResp.Body.Close()
+
+	// 1. Bridge image collection
+	media := &aiMedia{}
+	p := AIProviderConfig{ID: "antigravity-cli", Type: "antigravity_cli", Enabled: true, Executable: "agy"}
+	text, _, _, err := runAntigravity(withAIMedia(context.Background(), media), execAICommandRunner{}, p, "default", "low", "고양이 이미지 만들어줘", "")
+	if err != nil || text != "이미지를 생성했습니다." {
+		t.Fatalf("bridge image run failed: text=%q err=%v", text, err)
+	}
+	if len(media.Generated) != 1 || media.Generated[0].MIME != "image/png" {
+		t.Fatalf("expected 1 validated generated image, got %d", len(media.Generated))
+	}
+
+	// 2. Direct brain directory collection skips .system_generated and sibling conversations
+	profile := t.TempDir()
+	convID := "8e845e70-c781-47b4-9d6a-31f2afe13fb5"
+	subID := "431b8604-e649-4935-8ad7-cfa1e943c467"
+	otherID := "99999999-9999-4999-8999-999999999999"
+	brainDir := filepath.Join(profile, ".gemini", "antigravity-cli", "brain", convID)
+	sysDir := filepath.Join(brainDir, ".system_generated")
+	otherDir := filepath.Join(profile, ".gemini", "antigravity-cli", "brain", otherID)
+	_ = os.MkdirAll(sysDir, 0700)
+	_ = os.MkdirAll(otherDir, 0700)
+	_ = os.WriteFile(filepath.Join(brainDir, "gen.png"), pngBytes, 0600)
+	_ = os.WriteFile(filepath.Join(sysDir, "ignored.png"), pngBytes, 0600)
+	_ = os.WriteFile(filepath.Join(otherDir, "sibling.png"), pngBytes, 0600)
+	outJSON := strings.Join([]string{
+		`{"event":"init","conversation_id":"` + convID + `"}`,
+		`{"event":"step_update","step_update":{"subagent_info":{"subagents":[{"conversation_id":"` + subID + `"}]}}}`,
+	}, "\n")
+	directMedia := &aiMedia{}
+	if err := collectAntigravityImages([]byte(outJSON), profile, "", directMedia); err != nil {
+		t.Fatal(err)
+	}
+	if len(directMedia.Generated) != 1 {
+		t.Fatalf("expected 1 direct brain image, got %d", len(directMedia.Generated))
+	}
+
+	// 3. AI-generated image in chat room does NOT block subsequent plain-text turn on Antigravity CLI
+	room := "ai-img-room"
+	var bobID string
+	var nextMsgID int64
+	_ = a.store.update(func(st *State) error {
+		for _, u := range st.Users {
+			bobID = u.ID
+			break
+		}
+		st.Rooms[room] = Room{ID: room, OwnerID: bobID, Kind: "ai", Members: map[string]int64{bobID: 0}}
+		fileID := randomID()
+		sum := sha256.Sum256(pngBytes)
+		_ = os.MkdirAll(filepath.Join(a.cfg.DataDir, "files"), 0700)
+		_ = os.WriteFile(filepath.Join(a.cfg.DataDir, "files", fileID), pngBytes, 0600)
+		st.Files[fileID] = Attachment{ID: fileID, RoomID: room, UserID: bobID, Name: "AI-image-test.png", MIME: "image/png", Size: int64(len(pngBytes)), SHA256: hex.EncodeToString(sum[:])}
+		_, _ = addMessage(st, Message{RoomID: room, UserID: "", Username: "AI", Kind: "file", FileID: fileID, Text: "AI-image-test.png", AgentJobID: "job-1"}, a.cfg.MaxMessages, false)
+		m2, _ := addMessage(st, Message{RoomID: room, UserID: bobID, Username: "bob", Kind: "text", Text: "고마워!"}, a.cfg.MaxMessages, false)
+		nextMsgID = m2.ID
+		return nil
+	})
+	prepared, err := a.prepareAIMedia(bobID, room, nextMsgID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(prepared.Dir)
+	if err := requireCLIImageSupport(withAIMedia(context.Background(), prepared), AIProviderConfig{Type: "antigravity_cli"}); err != nil {
+		t.Fatalf("AI-generated image must not block next Antigravity text turn: %v", err)
 	}
 }

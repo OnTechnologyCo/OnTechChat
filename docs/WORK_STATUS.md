@@ -1,3 +1,18 @@
+# 완료 — 2026-12-05 Antigravity CLI 생성 이미지 채팅 첨부 전달 및 실시간 갱신 수정 (v1.15.47)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.47` / 트레이 `1.15.47` / Android `1.8.13` (`versionCode 193`).
+- **원인 및 수정 (AI가 이미지를 생성·전송했다고 답했으나 채팅창에 표시되지 않던 문제)**:
+  - 실측 확인: `agy.exe`가 `image-generator` (`generate_image`)로 실제 이미지 파일을 `%USERPROFILE%\.gemini\antigravity-cli\brain\<conversation_id>\`에 생성하지만, 트레이 브리지(`tray/cli_bridge_windows.go`)·서버 브리지(`server/cli_bridge.go`)·직접 실행(`server/ai_antigravity.go`) 모두 Antigravity 생성 이미지를 수집하지 않아 `media.Generated`가 비어 있었음.
+  - `tray/cli_bridge_windows.go`, `server/cli_bridge.go`, `server/ai_media.go`, `server/ai_antigravity.go`:
+    - 해당 실행의 `conversation_id`(부모 및 서브에이전트 ID, 엄격 검증)에 해당하는 `brain\<convID>\` 및 임시 `workDir`에서 생성 이미지(PNG/JPEG/GIF/WebP, 심볼릭 링크·`.system_generated` 제외, 실제 이미지 헤더/크기 검증, SHA256 중복 제거, 요청당 최대 4개)를 수집해 트레이 브리지 JSON(`images`) 또는 직접 실행 경로로 전달하고 채팅 첨부 메시지로 저장하도록 구현.
+  - `server/ai_media.go`: `prepareAIMedia`에서 AI가 생성해 올린 이미지 메시지(`UserID == ""` 또는 `AgentJobID`/`AIRequestID` 존재)는 다음 턴의 사용자 업로드가 아닌 `Historical: true`로 구분해, 이미지 생성 직후 다음 일반 텍스트 질문이 `AI_IMAGE_PROVIDER_UNSUPPORTED`로 막히지 않도록 수정.
+  - `server/agent_jobs.go`: `finishSuccess` 완료 직후 `m.app.changed(q.RoomID)`를 호출해 AI 답변과 생성 이미지가 새로고침 없이 채팅창에 즉시 표시되도록 수정.
+  - `server/agent_planner.go`: 이미지 생성 프롬프트에 Antigravity `generate_image`/`image-generator` 및 Codex `image_gen`을 명시하고, 미지원 CLI(Claude Code 등)는 생성했다고 주장하지 않도록 지침 보강.
+- **검증 및 배포 파일** (실제 PC 설치 후 채팅창 확인은 설치 후 검증 필요):
+  - `server` 테스트(`TestAntigravityBridgeAndDirectImageCollection` 포함 24건 통과, `4.355s`), `tray` 테스트(`TestCollectTrayAntigravityImages` 포함 전체 통과, `1.816s`).
+  - `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.47` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.47-x64.exe`: `34414113` bytes / SHA256 `422145ca78cef0ee889199e42582892db19f7b66591fde1e4698681769fa6a73`.
+
 # 완료 — 2026-12-05 로컬 AI CLI 브리지(서비스 암호 불필요) 및 CLI 무응답 방지 복구 (v1.15.46)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.46` / 트레이 `1.15.46` / Android `1.8.13` (`versionCode 193`).

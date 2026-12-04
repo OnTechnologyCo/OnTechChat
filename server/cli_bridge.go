@@ -216,7 +216,7 @@ func runViaCLIBridge(ctx context.Context, providerType string, args []string, st
 		return nil, nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 48<<20))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -228,6 +228,10 @@ func runViaCLIBridge(ctx context.Context, providerType string, args []string, st
 		StderrB64 string `json:"stderr_b64"`
 		ExitCode  int    `json:"exit_code"`
 		Error     string `json:"error"`
+		Images    []struct {
+			MIME    string `json:"mime"`
+			DataB64 string `json:"data_b64"`
+		} `json:"images"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, body, err
@@ -239,6 +243,15 @@ func runViaCLIBridge(ctx context.Context, providerType string, args []string, st
 	}
 	if out.ExitCode != 0 {
 		return stdout, stderr, fmt.Errorf("CLI exited with code %d", out.ExitCode)
+	}
+	if media := mediaFrom(ctx); media != nil && len(out.Images) > 0 {
+		for _, img := range out.Images {
+			raw, decErr := base64.StdEncoding.DecodeString(img.DataB64)
+			if decErr != nil || len(raw) == 0 {
+				continue
+			}
+			_ = appendValidatedGeneratedImage(media, raw)
+		}
 	}
 	return stdout, stderr, nil
 }

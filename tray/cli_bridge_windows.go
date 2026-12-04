@@ -5,11 +5,16 @@ package tray
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"net"
 	"net/http"
@@ -299,13 +304,207 @@ func (b *trayCLIBridge) handleRun(w http.ResponseWriter, r *http.Request) {
 			errMsg = runErr.Error()
 		}
 	}
+	var images []trayGeneratedImage
+	if exitCode == 0 && errMsg == "" && in.ProviderType == "antigravity_cli" {
+		images = collectTrayAntigravityImages(stdout.buf.Bytes(), workDir)
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	respBody := map[string]any{
 		"stdout_b64": base64.StdEncoding.EncodeToString(stdout.buf.Bytes()),
 		"stderr_b64": base64.StdEncoding.EncodeToString(stderr.buf.Bytes()),
 		"exit_code":  exitCode,
 		"error":      errMsg,
+	}
+	if len(images) > 0 {
+		respBody["images"] = images
+	}
+	_ = json.NewEncoder(w).Encode(respBody)
+}
+
+type trayGeneratedImage struct {
+	MIME    string `json:"mime"`
+	DataB64 string `json:"data_b64"`
+}
+
+func isSafeTrayConvID(id string) bool {
+	if len(id) < 16 || len(id) > 80 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func extractTrayAntigravityConvIDs(out []byte) []string {
+	seen := map[string]struct{}{}
+	ids := []string{}
+	add := func(raw string) {
+		id := strings.TrimSpace(raw)
+		if !isSafeTrayConvID(id) {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	for _, line := range bytes.Split(out, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		var env struct {
+			ConversationID string `json:"conversation_id"`
+			Result         *struct {
+				ConversationID string `json:"conversation_id"`
+			} `json:"result"`
+			StepUpdate *struct {
+				ConversationID string `json:"conversation_id"`
+				SubagentInfo   *struct {
+					Subagents []struct {
+						ConversationID string `json:"conversation_id"`
+					} `json:"subagents"`
+				} `json:"subagent_info"`
+			} `json:"step_update"`
+		}
+		if json.Unmarshal(line, &env) != nil {
+			continue
+		}
+		add(env.ConversationID)
+		if env.Result != nil {
+			add(env.Result.ConversationID)
+		}
+		if env.StepUpdate != nil {
+			add(env.StepUpdate.ConversationID)
+			if env.StepUpdate.SubagentInfo != nil {
+				for _, sub := range env.StepUpdate.SubagentInfo.Subagents {
+					add(sub.ConversationID)
+				}
+			}
+		}
+	}
+	return ids
+}
+
+func parseTrayWebPDimensions(data []byte) (int, int, bool) {
+	if len(data) < 30 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		return 0, 0, false
+	}
+	switch string(data[12:16]) {
+	case "VP8X":
+		w := 1 + (int(data[24]) | int(data[25])<<8 | int(data[26])<<16)
+		h := 1 + (int(data[27]) | int(data[28])<<8 | int(data[29])<<16)
+		return w, h, w > 0 && h > 0
+	case "VP8 ":
+		if data[23] != 0x9d || data[24] != 0x01 || data[25] != 0x2a {
+			return 0, 0, false
+		}
+		w := int(data[26]) | (int(data[27])&0x3f)<<8
+		h := int(data[28]) | (int(data[29])&0x3f)<<8
+		return w, h, w > 0 && h > 0
+	case "VP8L":
+		if data[20] != 0x2f {
+			return 0, 0, false
+		}
+		bits := uint32(data[21]) | uint32(data[22])<<8 | uint32(data[23])<<16 | uint32(data[24])<<24
+		w := int(bits&0x3fff) + 1
+		h := int((bits>>14)&0x3fff) + 1
+		return w, h, w > 0 && h > 0
+	}
+	return 0, 0, false
+}
+
+func decodeTrayImageMIME(data []byte) (string, bool) {
+	if len(data) == 0 || len(data) > 15<<20 {
+		return "", false
+	}
+	if cfg, format, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+		if (format == "png" || format == "jpeg" || format == "gif") && cfg.Width >= 1 && cfg.Height >= 1 && int64(cfg.Width)*int64(cfg.Height) <= 40000000 {
+			return "image/" + format, true
+		}
+	}
+	if w, h, ok := parseTrayWebPDimensions(data); ok && w >= 1 && h >= 1 && int64(w)*int64(h) <= 40000000 {
+		return "image/webp", true
+	}
+	return "", false
+}
+
+func collectTrayImagesInDir(dir string, seen map[[32]byte]struct{}, out *[]trayGeneratedImage) {
+	if strings.TrimSpace(dir) == "" || len(*out) >= 4 {
+		return
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if path != dir && strings.EqualFold(d.Name(), ".system_generated") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if len(*out) >= 4 {
+			return filepath.SkipAll
+		}
+		ext := strings.ToLower(filepath.Ext(d.Name()))
+		if ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".gif" && ext != ".webp" {
+			return nil
+		}
+		fi, err := os.Lstat(path)
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() <= 0 || fi.Size() > 15<<20 {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		mime, ok := decodeTrayImageMIME(data)
+		if !ok {
+			return nil
+		}
+		sum := sha256.Sum256(data)
+		if _, dup := seen[sum]; dup {
+			return nil
+		}
+		seen[sum] = struct{}{}
+		*out = append(*out, trayGeneratedImage{
+			MIME:    mime,
+			DataB64: base64.StdEncoding.EncodeToString(data),
+		})
+		return nil
 	})
+}
+
+func collectTrayAntigravityImages(out []byte, workDir string) []trayGeneratedImage {
+	seen := map[[32]byte]struct{}{}
+	var images []trayGeneratedImage
+	profile := strings.TrimSpace(os.Getenv("USERPROFILE"))
+	if profile == "" {
+		profile, _ = os.UserHomeDir()
+	}
+	if profile != "" {
+		brainRoot := filepath.Join(profile, ".gemini", "antigravity-cli", "brain")
+		for _, convID := range extractTrayAntigravityConvIDs(out) {
+			collectTrayImagesInDir(filepath.Join(brainRoot, convID), seen, &images)
+		}
+	}
+	collectTrayImagesInDir(workDir, seen, &images)
+	return images
 }
 
 func startTrayCLIBridgeLoop(ctx context.Context, origin string) {

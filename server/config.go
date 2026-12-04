@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-const version = "1.15.46"
+const version = "1.15.47"
 
 type AutoHTTPSConfig struct {
 	Enabled     bool   `json:"enabled"`

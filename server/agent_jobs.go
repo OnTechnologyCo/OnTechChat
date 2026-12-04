@@ -917,7 +917,7 @@ func (m *agentJobManager) registerArtifact(q AgentJob, project AgentProject, rel
 
 func (m *agentJobManager) finishSuccess(q AgentJob, final string, inputs ...*aiMedia) error {
 	media := firstAIMedia(inputs)
-	return m.app.commitAIMedia(q.OwnerID, q.RoomID, media, func(st *State, created *[]string) error {
+	err := m.app.commitAIMedia(q.OwnerID, q.RoomID, media, func(st *State, created *[]string) error {
 		current, ok := st.AgentJobs[q.ID]
 		if !ok || (current.Status != agentPlanning && current.Status != agentRunning) {
 			return errUnchanged
@@ -960,6 +960,10 @@ func (m *agentJobManager) finishSuccess(q AgentJob, final string, inputs ...*aiM
 		})
 		return nil
 	})
+	if err == nil {
+		m.app.changed(q.RoomID)
+	}
+	return err
 }
 
 func (m *agentJobManager) finishError(q AgentJob, runErr error) {
