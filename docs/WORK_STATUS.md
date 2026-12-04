@@ -1,3 +1,15 @@
+# 완료 — 2026-12-05 이전 이미지 첨부 간섭 수정 및 새 AI 대화 원클릭 시작 (v1.15.45)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.45` / 트레이 `1.15.45` / Android `1.8.13` (`versionCode 193`).
+- **이전 이미지가 일반 텍스트 AI 대화를 막던 버그 수정** (`server/ai_media.go`, `server/ai_antigravity_test.go`):
+  - `prepareAIMedia`가 최근 24개 메시지 중 이전 턴의 이미지 첨부까지 현재 턴과 구분 없이 `requireCLIImageSupport`에 넘겨, 과거에 이미지를 한 번이라도 보낸 AI 방에서 Antigravity/Claude CLI 텍스트 대화가 `AI_IMAGE_PROVIDER_UNSUPPORTED`로 실패하던 문제를 수정.
+  - 이전 턴의 첨부를 `Historical: true`로 구분해 **이번 턴에 새로 이미지를 첨부한 경우에만** 미지원 안내를 반환하고, 일반 텍스트 질문은 정상 동작하도록 수정.
+- **새 AI 대화 설정 팝업 제거 → 즉시 새 대화 시작** (`server/web/messenger.js`):
+  - `새 AI 대화 시작` 클릭 시 모델·추론 선택 팝업 없이 서버 설정의 기본 모델·추론 강도로 새 AI 대화방을 바로 생성하고 열도록 변경.
+- **검증 및 배포 파일**:
+  - `node --check server/web/messenger.js`, `server` AI/첨부 테스트 7건 통과, `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.45` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.45-x64.exe`: `34390198` bytes / SHA256 `4f2db41843989fd43243a2202c9e166026eec5a2554ff357a03a8513c93500ea`.
+
 # 완료 — 2026-12-05 설치 파일 교체 Access Denied 해결 (SCM PID 트리 종료 + 인플레이스 교체 폴백, v1.15.44)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.44` / 트레이 `1.15.44` / Android `1.8.13` (`versionCode 193`).

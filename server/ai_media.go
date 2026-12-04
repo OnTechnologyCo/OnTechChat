@@ -21,10 +21,11 @@ import (
 
 type aiMediaKey struct{}
 type aiInputFile struct {
-	File      Attachment
-	MessageID int64
-	Data      []byte
-	ImagePath string
+	File       Attachment
+	MessageID  int64
+	Data       []byte
+	ImagePath  string
+	Historical bool
 }
 type aiGeneratedImage struct {
 	Data []byte
@@ -45,6 +46,7 @@ func (a *App) prepareAIMedia(owner, room string, before int64) (*aiMedia, error)
 			return forbidden()
 		}
 		seen := 0
+		passedTurnBoundary := false
 		for i := len(st.Messages) - 1; i >= 0 && seen < 24; i-- {
 			m := st.Messages[i]
 			if m.RoomID != room || m.ID >= before {
@@ -52,6 +54,7 @@ func (a *App) prepareAIMedia(owner, room string, before int64) (*aiMedia, error)
 			}
 			seen++
 			if m.Kind != "file" || m.FileID == "" {
+				passedTurnBoundary = true
 				continue
 			}
 			f, ok := st.Files[m.FileID]
@@ -61,7 +64,7 @@ func (a *App) prepareAIMedia(owner, room string, before int64) (*aiMedia, error)
 			if len(media.Inputs) >= 4 {
 				break
 			}
-			media.Inputs = append(media.Inputs, aiInputFile{File: f, MessageID: m.ID})
+			media.Inputs = append(media.Inputs, aiInputFile{File: f, MessageID: m.ID, Historical: passedTurnBoundary})
 		}
 		return nil
 	})
@@ -295,7 +298,7 @@ func requireCLIImageSupport(ctx context.Context, p AIProviderConfig) error {
 	if p.Type == "claude_cli" || p.Type == "antigravity_cli" {
 		if m := mediaFrom(ctx); m != nil {
 			for _, in := range m.Inputs {
-				if in.ImagePath != "" {
+				if in.ImagePath != "" && !in.Historical {
 					if p.Type == "antigravity_cli" {
 						return AIExecutionError{Code: "AI_IMAGE_PROVIDER_UNSUPPORTED", Public: "현재 Antigravity CLI 연결은 이미지 입력을 지원하지 않습니다. Codex 또는 이미지 입력을 지원하는 OpenAI API 모델을 사용하세요."}
 					}

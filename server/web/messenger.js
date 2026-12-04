@@ -239,8 +239,17 @@ function trackAIRequest(q){
 async function pollAIRequest(roomID,requestID,epoch){
  if(epoch!==messengerEpoch||currentRoom?.id!==roomID||currentRoom.kind!=='ai')return;try{const q=await api(`/rooms/${roomID}/ai/requests/${requestID}`);if(epoch!==messengerEpoch||currentRoom?.id!==roomID||activeAIRequest?.id!==requestID)return;trackAIRequest(q);if(!['queued','running'].includes(q.status)){await Promise.all([reloadMessages(true),refreshRooms()]);}}catch(e){if(activeAIRequest?.id!==requestID)return;if(e.status===404){trackAIRequest(null);await refreshRooms();return;}if(currentRoom?.id===roomID){$('ai-request-status').textContent='상태 확인 재시도 중 · '+e.message;aiPollTimer=setTimeout(()=>pollAIRequest(roomID,requestID,epoch),1600);}}
 }
-function showNewAI(){
- if(!aiCatalog.enabled||!aiCatalog.models.length){toast('관리자가 사용할 AI 모델을 먼저 설정해야 합니다.');return;}const body=dialog('AI 대화 시작'),form=el('form'),nameLabel=el('label','','대화 이름 · 선택'),name=el('input');name.maxLength=80;name.placeholder='예: 개발 도움';nameLabel.append(name);const modelLabel=el('label','','모델'),model=el('select'),effortLabel=el('label','','추론'),effort=el('select');for(const m of aiCatalog.models){const o=el('option','',m.name+' · '+m.provider_name);o.value=m.id;model.append(o);}model.value=aiCatalog.default_model_id&&aiModel(aiCatalog.default_model_id)?aiCatalog.default_model_id:aiCatalog.models[0].id;const sync=()=>fillAIEfforts(effort,aiModel(model.value),aiModel(model.value)?.default_effort);sync();model.addEventListener('change',sync);modelLabel.append(model);effortLabel.append(effort);const submit=el('button','primary wide','AI 대화 시작');submit.type='submit';form.append(nameLabel,modelLabel,effortLabel);addFormError(form);form.append(submit);form.addEventListener('submit',async e=>{e.preventDefault();submit.disabled=true;try{const out=await api('/rooms/ai','POST',{name:name.value.trim(),model_id:model.value,effort:effort.value});$('dialog').close();await refreshRooms();switchTab(isAIEnabled()?'ai':'chats',false);const room=roomList.find(r=>r.id===out.id);if(room)await selectRoom(room);}catch(err){formError(form,err.message);}finally{submit.disabled=false;}});body.append(form);
+let creatingAI=false;
+async function showNewAI(){
+ if(creatingAI)return;
+ if(!aiCatalog.enabled||!aiCatalog.models.length){toast(aiFriends[0]?.unavailable_reason||'관리자가 사용할 AI 모델을 먼저 설정해야 합니다.');return;}
+ creatingAI=true;
+ const btn=$('ai-tab-start-button');if(btn)btn.disabled=true;
+ try{
+  const out=await api('/rooms/ai','POST',{name:'',model_id:'',effort:''});
+  await refreshRooms();switchTab(isAIEnabled()?'ai':'chats',false);
+  const room=roomList.find(r=>r.id===out.id);if(room)await selectRoom(room);
+ }catch(err){toast(err.message);}finally{creatingAI=false;if(btn)btn.disabled=false;}
 }
 $('ai-start-button').addEventListener('click',showNewAI);
 $('ai-tab-start-button')?.addEventListener('click',showNewAI);

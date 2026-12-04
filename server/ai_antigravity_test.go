@@ -139,6 +139,14 @@ func TestAntigravityImageUnsupportedAndWindowsCandidates(t *testing.T) {
 	if !errors.As(err, &ae) || ae.Code != "AI_IMAGE_PROVIDER_UNSUPPORTED" {
 		t.Fatalf("expected AI_IMAGE_PROVIDER_UNSUPPORTED, got %v", err)
 	}
+	// Historical images from earlier turns must not block plain text chat on Antigravity or Claude CLI.
+	histCtx := withAIMedia(context.Background(), &aiMedia{Inputs: []aiInputFile{{ImagePath: "old.png", Historical: true}}})
+	if err := requireCLIImageSupport(histCtx, AIProviderConfig{Type: "antigravity_cli"}); err != nil {
+		t.Fatalf("historical image should not block text chat on antigravity_cli: %v", err)
+	}
+	if err := requireCLIImageSupport(histCtx, AIProviderConfig{Type: "claude_cli"}); err != nil {
+		t.Fatalf("historical image should not block text chat on claude_cli: %v", err)
+	}
 	if runtime.GOOS == "windows" {
 		found := false
 		for _, c := range windowsCLIExecutableCandidates("antigravity_cli") {
