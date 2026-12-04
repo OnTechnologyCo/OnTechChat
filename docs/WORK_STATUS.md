@@ -7,6 +7,9 @@
   - `antigravityModelHasEffortSuffix`: `-high` 형식뿐 아니라 `agy models`에 표시되는 괄호 표기 `(High)`/`(Medium)`/`(Low)`/`(XHigh)`/`(Max)`도 감지해 `--effort` 중복 전달 방지.
   - `extractAntigravityErrorText` + `antigravityFailure`: `init` JSON의 `"model"` 필드 등 단순 `"model"` 단어 포함만으로 `AI_CLI_MODEL_REJECTED`로 오분류하던 버그를 수정하고 실제 오류 메시지(`result.error`) 기준으로 정확히 분류(`AI_RATE_LIMITED` 포함).
   - `runAntigravity`: 모델/추론 거부가 발생하면 ① `--effort` 생략 재시도 → ② `default` 모델 자동 폴백 재시도를 수행해 구 모델명·추론 설정이 남아 있어도 대화가 끊기지 않도록 보강.
+- **Google Play Console 내부 테스트 출시 완료 (`195 / 1.8.15`)**:
+  - `output/OnTechChat-v1.8.15-play.aab` 업로드 및 즉시 게시 완료(`내부 테스터에게 제공됨`, 활성 테스터 5명, 참여 링크 `https://play.google.com/apps/internaltest/4699958691080695265`).
+  - 사용자 지시: Android 앱 변경 시 항상 Google Play Console 내부 테스트까지 최신 버전으로 함께 업데이트한다.
 - **검증 및 배포 파일** (실제 PC 설치 및 휴대전화 Play 스토어 업로드는 배포 후 확인 필요):
   - `server` Antigravity·CLI 테스트(`TestAntigravityModelEffortFallbackAndFailureClassification` 포함 9건 통과), `android/Tests` 202건 + `NotificationPolicy.Tests` 22건 통과.
   - `build.ps1 -Target Android`, `-Target PlayStore`, `-Target Server -Validation HTTPSSetup` 모두 통과.
