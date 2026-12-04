@@ -331,8 +331,12 @@ func originHost(s string) string {
 }
 func (a *App) validHost(host string) bool {
 	_, port, _ := net.SplitHostPort(a.cfg.Listen)
-	switch strings.ToLower(host) {
+	low := strings.ToLower(host)
+	switch low {
 	case "127.0.0.1:" + port, "localhost:" + port, "[::1]:" + port:
+		return true
+	}
+	if (port == "80" || port == "443") && (low == "127.0.0.1" || low == "localhost" || low == "[::1]") {
 		return true
 	}
 	return (a.cfg.PublicURL != "" && sameAuthority("https", host, originHost(a.cfg.PublicURL))) || (a.cfg.AutoHTTPS.Enabled && sameAuthority("https", host, a.cfg.AutoHTTPS.Domain))

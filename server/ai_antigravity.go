@@ -92,6 +92,10 @@ func extractAntigravityErrorText(diagnostic []byte) string {
 }
 
 func antigravityFailure(ctx context.Context, diagnostic []byte) error {
+	return antigravityFailureWithBridge(ctx, diagnostic, true)
+}
+
+func antigravityFailureWithBridge(ctx context.Context, diagnostic []byte, usedBridge bool) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return AIExecutionError{Code: "AI_TIMEOUT", Public: "AI 응답 시간이 초과되었습니다."}
 	}
@@ -101,8 +105,12 @@ func antigravityFailure(ctx context.Context, diagnostic []byte) error {
 	text := strings.ToLower(extractAntigravityErrorText(diagnostic))
 	code, message := "AI_CLI_FAILED", "Antigravity CLI 호출에 실패했습니다. 트레이 로컬 AI CLI 연결과 agy 로그인 상태를 확인하세요."
 	switch {
-	case strings.Contains(text, "401"), strings.Contains(text, "unauthorized"), strings.Contains(text, "not logged"), strings.Contains(text, "login"), strings.Contains(text, "authentication"), strings.Contains(text, "unauthenticated"), strings.Contains(text, "sign in"), strings.Contains(text, "credentials"):
-		code, message = "AI_CLI_AUTH_REQUIRED", "Antigravity CLI 로그인이 필요합니다. PC에서 agy 로그인을 완료한 뒤 다시 시도하세요."
+	case strings.Contains(text, "401"), strings.Contains(text, "unauthorized"), strings.Contains(text, "not logged"), strings.Contains(text, "login required"), strings.Contains(text, "please login"), strings.Contains(text, "please log in"), strings.Contains(text, "authentication"), strings.Contains(text, "unauthenticated"), strings.Contains(text, "sign in"), strings.Contains(text, "credentials"):
+		if !usedBridge {
+			code, message = "AI_CLI_AUTH_REQUIRED", "트레이 로컬 AI CLI 브리지가 서버에 연결되지 않아 서비스 계정(LocalService)으로 실행되었습니다. 서버 PC 작업표시줄 트레이가 실행 중인지와 트레이 우클릭 → 「로컬 AI CLI 연결」을 확인하세요."
+		} else {
+			code, message = "AI_CLI_AUTH_REQUIRED", "Antigravity CLI 로그인이 필요합니다. 현재 로그인된 PC 계정에서 agy 로그인을 완료한 뒤 다시 시도하세요."
+		}
 	case strings.Contains(text, "flag provided but not defined"), strings.Contains(text, "unknown flag"), strings.Contains(text, "unknown option"):
 		code, message = "AI_CLI_VERSION_UNSUPPORTED", "설치 PC의 Antigravity CLI 버전이 실행 옵션을 지원하지 않습니다. agy를 업데이트한 뒤 다시 확인하세요."
 	case strings.Contains(text, "conflicts with --effort"), strings.Contains(text, "--effort is not supported"), strings.Contains(text, "invalid model"), strings.Contains(text, "unknown model"), strings.Contains(text, "model not found"), strings.Contains(text, "not recognized as a known model"), strings.Contains(text, "invalid effort"), strings.Contains(text, "unsupported effort"):
@@ -245,7 +253,7 @@ func runAntigravity(ctx context.Context, runner aiCommandRunner, p AIProviderCon
 			if errors.Is(runErr, os.ErrPermission) {
 				return nil, AIExecutionError{Code: "AI_CLI_ACCESS_DENIED", Public: "서버 실행 계정에 Antigravity CLI 실행 권한이 없습니다."}
 			}
-			return nil, antigravityFailure(ctx, append(diagnostic, out...))
+			return nil, antigravityFailureWithBridge(ctx, append(diagnostic, out...), isBridge)
 		}
 		return out, nil
 	}

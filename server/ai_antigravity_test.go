@@ -221,4 +221,15 @@ func TestAntigravityModelEffortFallbackAndFailureClassification(t *testing.T) {
 	if len(rr.calls) < 2 {
 		t.Fatalf("expected retry calls, got %v", rr.calls)
 	}
+
+	// 5. Direct LocalService auth failure explicitly points to Tray Bridge
+	directAuthErr := antigravityFailureWithBridge(context.Background(), []byte(`{"event":"result","result":{"status":"ERROR","error":"401 unauthenticated"}}`), false)
+	if !errors.As(directAuthErr, &ae) || ae.Code != "AI_CLI_AUTH_REQUIRED" || !strings.Contains(ae.Public, "트레이") {
+		t.Fatalf("expected tray bridge guidance on non-bridge auth error, got %+v", directAuthErr)
+	}
+	// Bare word "login" in an unrelated error must not be misclassified as auth required
+	unrelatedErr := antigravityFailureWithBridge(context.Background(), []byte(`{"event":"result","result":{"status":"ERROR","error":"failed to parse login_page.html"}}`), true)
+	if !errors.As(unrelatedErr, &ae) || ae.Code != "AI_CLI_FAILED" {
+		t.Fatalf("expected AI_CLI_FAILED for unrelated error mentioning login, got %+v", unrelatedErr)
+	}
 }

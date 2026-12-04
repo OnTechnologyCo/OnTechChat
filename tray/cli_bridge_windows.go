@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -507,11 +508,60 @@ func collectTrayAntigravityImages(out []byte, workDir string) []trayGeneratedIma
 	return images
 }
 
+func newLoopbackBridgeClient() *http.Client {
+	return &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			// Loopback-only registration to the local OnTechChat server, whose TLS cert
+			// is issued for the external domain/IP rather than 127.0.0.1.
+			// Authenticated with the 256-bit X-OnTech-Bridge-Secret shared secret.
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		},
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return errors.New("redirect blocked")
+		},
+	}
+}
+
+func registerTrayBridgeOnce(ctx context.Context, client *http.Client, origin string, port int, username, secret string, providers map[string]string) error {
+	base, err := validateLocalURL(origin)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(map[string]any{
+		"port":      port,
+		"username":  username,
+		"providers": providers,
+	})
+	if err != nil {
+		return err
+	}
+	target := strings.TrimRight(base, "/") + "/api/internal/cli-bridge/register"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-OnTech-Request", "1")
+	req.Header.Set("X-OnTech-Bridge-Secret", secret)
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("bridge register HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
 func startTrayCLIBridgeLoop(ctx context.Context, origin string) {
 	bridge := &trayCLIBridge{}
 	go func() {
 		defer bridge.stop()
-		client := &http.Client{Timeout: 5 * time.Second}
+		client := newLoopbackBridgeClient()
+		currentOrigin := origin
 		username := ""
 		if u, err := user.Current(); err == nil {
 			username = u.Username
@@ -526,26 +576,16 @@ func startTrayCLIBridgeLoop(ctx context.Context, origin string) {
 			if err != nil {
 				return
 			}
-			body, err := json.Marshal(map[string]any{
-				"port":      port,
-				"username":  username,
-				"providers": discoverTrayCLIProviders(),
-			})
-			if err != nil {
-				return
-			}
-			target := strings.TrimRight(origin, "/") + "/api/internal/cli-bridge/register"
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
-			if err != nil {
-				return
-			}
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("X-OnTech-Request", "1")
-			req.Header.Set("X-OnTech-Bridge-Secret", cfg.Secret)
-			resp, err := client.Do(req)
-			if err == nil {
-				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-				resp.Body.Close()
+			providers := discoverTrayCLIProviders()
+			if err := registerTrayBridgeOnce(ctx, client, currentOrigin, port, username, cfg.Secret, providers); err != nil {
+				if exePath, exeErr := os.Executable(); exeErr == nil {
+					if epRaw, rErr := os.ReadFile(filepath.Join(filepath.Dir(exePath), endpointFilename)); rErr == nil {
+						if refreshed, dErr := decodeEndpoint(epRaw); dErr == nil && refreshed != "" && refreshed != currentOrigin {
+							currentOrigin = refreshed
+							_ = registerTrayBridgeOnce(ctx, client, currentOrigin, port, username, cfg.Secret, providers)
+						}
+					}
+				}
 			}
 		}
 		tick()

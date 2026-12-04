@@ -4,9 +4,12 @@ package tray
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -47,5 +50,34 @@ func TestCollectTrayAntigravityImages(t *testing.T) {
 	images := collectTrayAntigravityImages(out, workDir)
 	if len(images) != 1 || images[0].MIME != "image/png" {
 		t.Fatalf("expected 1 deduplicated valid png, got %+v", images)
+	}
+}
+
+func TestTrayCLIBridgeRegistersOverSelfSignedLoopbackHTTPS(t *testing.T) {
+	gotSecret := ""
+	gotCSRF := ""
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/internal/cli-bridge/register" {
+			http.NotFound(w, r)
+			return
+		}
+		gotSecret = r.Header.Get("X-OnTech-Bridge-Secret")
+		gotCSRF = r.Header.Get("X-OnTech-Request")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	client := newLoopbackBridgeClient()
+	err := registerTrayBridgeOnce(context.Background(), client, srv.URL, 55123, "desktop-user", "secret-0123456789abcdef0123456789abcdef", map[string]string{"antigravity_cli": `C:\agy\agy.exe`})
+	if err != nil {
+		t.Fatalf("registerTrayBridgeOnce over loopback HTTPS failed: %v", err)
+	}
+	if gotSecret != "secret-0123456789abcdef0123456789abcdef" || gotCSRF != "1" {
+		t.Fatalf("missing auth headers: secret=%q csrf=%q", gotSecret, gotCSRF)
+	}
+	// Non-loopback origin must still be rejected.
+	if err := registerTrayBridgeOnce(context.Background(), client, "https://example.com", 55123, "desktop-user", "secret-0123456789abcdef0123456789abcdef", nil); err == nil {
+		t.Fatal("non-loopback origin was accepted")
 	}
 }

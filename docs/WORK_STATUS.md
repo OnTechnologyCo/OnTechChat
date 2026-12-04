@@ -1,3 +1,18 @@
+# 완료 — 2026-12-05 HTTPS 서버에서 트레이 로컬 AI CLI 브리지 등록 실패(Antigravity 로그인 오인 오류) 수정 (v1.15.52)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.52` / 트레이 `1.15.52` / Android `1.8.15` (`versionCode 195`).
+- **원인 (PC에 agy 로그인이 되어 있는데도 `Antigravity CLI 로그인이 필요합니다` 오류가 뜨던 문제)**:
+  1. `tray/cli_bridge_windows.go`: HTTPS 서버(`tray-endpoint.json`이 `https://127.0.0.1:<포트>/`)에 브리지 등록 요청을 보낼 때 기본 `http.Client`가 도메인/자체서명 인증서 불일치(`x509`)로 실패해 트레이 브리지가 서버에 등록되지 못했고, 서버가 `LocalService` 계정으로 `agy.exe`를 직접 실행하면서 로그인 없음 오류가 발생.
+  2. `server/app.go`: `validHost`가 기본 포트(`80`/`443`)에서 HTTP 클라이언트가 `:443`을 생략한 `Host: 127.0.0.1`을 거부(`403`)할 수 있었음.
+  3. `server/ai_antigravity.go`: 단순 `"login"` 단어 포함만으로 로그인 오류로 오분류하고, 트레이 브리지 미연결 시에도 서비스 계정 폴백 사실을 안내하지 않았음.
+- **수정 내용**:
+  - `tray/cli_bridge_windows.go`: 루프백(`127.0.0.1`/`[::1]`)으로 검증된 서버 등록 전용 `newLoopbackBridgeClient()`(`TLS InsecureSkipVerify` + 리디렉션 차단 + 256비트 `X-OnTech-Bridge-Secret` 인증) 추가 및 실패 시 `tray-endpoint.json` 재조회 지원.
+  - `server/app.go`: `validHost`에서 `80`/`443` 포트의 포트 생략 루프백 Host(`127.0.0.1`, `localhost`, `[::1]`) 허용.
+  - `server/ai_antigravity.go`: 인증 오류 판정 정교화 및 트레이 브리지 미연결 시 명확한 한국어 진단 문구 제공.
+- **검증 및 배포 파일** (실제 PC HTTPS 운영 환경 확인은 설치 후 검증 필요):
+  - `tray` 전체 테스트(`TestTrayCLIBridgeRegistersOverSelfSignedLoopbackHTTPS` 포함, `2.064s`), `server` Antigravity·CLI 테스트 9건(`1.058s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.52` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.52-x64.exe`: `34417664` bytes / SHA256 `a74e6a107eb275170158663599838a3e2cc9a4cecedd7928645fa7c2000832b3`.
+
 # 완료 — 2026-12-05 Android 기본 서버 주소 빈칸화 및 Antigravity CLI 모델·추론 거부 자동 복구 (v1.15.51 / Android 1.8.15)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.51` / 트레이 `1.15.51` / Android `1.8.15` (`versionCode 195`).
