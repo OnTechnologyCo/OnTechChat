@@ -12,14 +12,41 @@ const isChat=r=>!!r&&(r.kind==='chat'||r.kind==='direct');
 const shownName=u=>u?.display_name||u?.username||'사용자';
 const roleLabel=role=>role==='superadmin'?'최고관리자':role==='admin'?'관리자':'';
 const roomTime=t=>{const d=new Date(t*1000),today=new Date();return d.toDateString()===today.toDateString()?d.toLocaleTimeString('ko-KR',{hour:'numeric',minute:'2-digit'}):d.toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'});};
-function avatarNode(user,size='',kind=''){
+const presenceLabel=p=>({online:'온라인',away:'자리비움',busy:'바쁨',offline:'오프라인',working:'응답 중',ready:'대화 가능'}[p]||'오프라인');
+function presenceBadge(p,customLabel=''){
+ const key=p||'offline';
+ const badge=el('span','presence-badge '+key);
+ badge.append(el('i','presence-badge-dot'),document.createTextNode(customLabel||presenceLabel(key)));
+ return badge;
+}
+function currentAIAvatarRevision(){
+ return currentUser?.ai_avatar_revision||aiFriends[0]?.avatar_revision||'';
+}
+function currentAIStatusMessage(){
+ return currentUser?.ai_status_message||aiFriends[0]?.status_message||'';
+}
+function currentAIPresence(){
+ const active=!!(activeAIRequest&&['queued','running'].includes(activeAIRequest.status))||!!(activeAgentJob&&['queued','planning','running'].includes(activeAgentJob.status));
+ if(active)return 'working';
+ return aiFriends[0]?.available?'online':'offline';
+}
+function avatarNode(user,size='',kind='',presence=''){
  const color=['mint','rose','violet','gold','slate','blue'].includes(user?.avatar_color)?user.avatar_color:'blue';
  const node=el('span','avatar '+color+' '+size+' '+kind);node.setAttribute('aria-hidden','true');
  node.textContent=kind==='auth'?'#':kind==='group'?'☷':kind==='ai'?'AI':Array.from(shownName(user))[0];
- if(user?.avatar_revision&&/^[a-zA-Z0-9_-]+$/.test(user.id)&&/^[a-f0-9]{16}$/.test(user.avatar_revision)){
+ if(kind==='ai'){
+  const rev=user?.avatar_revision||user?.ai_avatar_revision||currentAIAvatarRevision();
+  if(/^[a-f0-9]{16}$/.test(rev)){
+   const img=el('img');img.src='/api/ai/avatar?v='+rev;img.alt='';img.loading='lazy';img.addEventListener('load',()=>node.replaceChildren(img));
+  }
+ }else if(user?.avatar_revision&&/^[a-zA-Z0-9_-]+$/.test(user.id)&&/^[a-f0-9]{16}$/.test(user.avatar_revision)){
   const img=el('img');img.src='/api/users/'+encodeURIComponent(user.id)+'/avatar?v='+user.avatar_revision;img.alt='';img.loading='lazy';img.addEventListener('load',()=>node.replaceChildren(img));
  }
- return node;
+ if(!presence)return node;
+ const wrap=el('span','avatar-wrap '+(size||''));
+ const dot=el('span','status-dot '+presence);dot.title=presenceLabel(presence);dot.setAttribute('aria-label',presenceLabel(presence));
+ wrap.append(node,dot);
+ return wrap;
 }
 function resetMessenger(){if(typeof clearComposerDrafts==='function')clearComposerDrafts();if(typeof resetAutoHelp==='function')resetAutoHelp();if(typeof closeConversationHelp==='function')closeConversationHelp();messengerEpoch++;friendList=[];aiFriends=[];friendsSerial++;roomsSerial++;clearTimeout(syncTimer);clearTimeout(aiPollTimer);clearTimeout(agentPollTimer);aiPollTimer=agentPollTimer=null;activeAIRequest=activeAgentJob=null;aiCatalog={enabled:false,default_model_id:'',models:[]};displayedMessages=[];drafts.clear();currentTab='friends';previousMainTab='friends';$('workspace').classList.remove('chat-open');$('friend-list').replaceChildren();$('my-profile').replaceChildren();$('settings-profile').replaceChildren();$('ai-tab-friends')?.replaceChildren();$('ai-room-list')?.replaceChildren();$('list-search').value='';$('ai-controls').hidden=true;syncAITabAvailability();lastReadSent=readSending=0;}
 async function enter(user){
@@ -37,8 +64,8 @@ function connectEvents(){if(stream)stream.close();stream=new EventSource('/api/e
  stream.addEventListener('logout',()=>{resetSession();toast('세션이 종료되었습니다. 다시 로그인해 주세요.');});
  stream.onerror=()=>setConnection('연결 복구 중',false);
 }
-async function refreshFriends(){const seq=++friendsSerial,epoch=messengerEpoch;const rows=await api('/friends');if(!currentUser||epoch!==messengerEpoch||seq!==friendsSerial)return;friendList=rows;const me=rows.find(u=>u.id===currentUser.id);if(me)currentUser={...currentUser,...me};renderFriends();renderSettingsProfile();}
-async function refreshAIFriends(){try{aiFriends=await api('/ai/friends');}catch(e){aiFriends=[];if(e.status===401)throw e;}if(currentUser){syncAITabAvailability();renderFriends();renderAITab();}}
+async function refreshFriends(){const seq=++friendsSerial,epoch=messengerEpoch;const rows=await api('/friends');if(!currentUser||epoch!==messengerEpoch||seq!==friendsSerial)return;friendList=rows;const me=rows.find(u=>u.id===currentUser.id);if(me)currentUser={...currentUser,...me};renderFriends();renderSettingsProfile();if(currentRoom?.kind==='ai'){updateChatHeader();renderTimeline();}}
+async function refreshAIFriends(){try{aiFriends=await api('/ai/friends');}catch(e){aiFriends=[];if(e.status===401)throw e;}if(currentUser){if(aiFriends[0]){currentUser.ai_avatar_revision=aiFriends[0].avatar_revision||'';currentUser.ai_status_message=aiFriends[0].status_message||'';}syncAITabAvailability();renderFriends();renderAITab();if(currentRoom?.kind==='ai'){updateChatHeader();renderTimeline();}}}
 async function openAIFriend(profile){if(!profile?.available){toast(profile?.unavailable_reason||'현재 AI 친구를 사용할 수 없습니다.');return;}const out=await api('/ai/friends/'+encodeURIComponent(profile.id)+'/open','POST',{});await refreshRooms();switchTab(isAIEnabled()?'ai':'chats',false);const room=roomList.find(r=>r.id===out.id);if(room)await selectRoom(room);}
 async function refreshRooms(){const seq=++roomsSerial,epoch=messengerEpoch;const rows=await api('/rooms');if(!currentUser||epoch!==messengerEpoch||seq!==roomsSerial)return;roomList=rows;
  if(currentRoom){const next=rows.find(r=>r.id===currentRoom.id);if(!next){closeConversation(false);toast('대화 목록이 변경되었습니다.');}else{currentRoom=next;updateChatHeader();if(next.kind==='ai'){trackAIRequest(next.ai_request||null);trackAgentJob(next.agent_job||null);}}}
@@ -86,12 +113,12 @@ function ontechToggleMenu(){
  return true;
 }
 window.ontechToggleMenu=ontechToggleMenu;
-function rowProfile(u,me=false){const b=el('button',me?'my-profile-card':'friend-row');b.type='button';b.append(avatarNode(u));const text=el('span','row-text');const name=el('strong','',shownName(u));if(roleLabel(u.role))name.append(el('span','role-tag',roleLabel(u.role)));if(me)name.append(el('span','my-tag','나'));text.append(name,el('small','',u.status_message||'@'+u.username));b.append(text);if(!me&&u.favorite)b.append(el('span','friend-star','★'));b.addEventListener('click',()=>showProfile(u));b.addEventListener('dblclick',()=>{if(!me)openDirect(u).catch(e=>toast(e.message));});return b;}
+function rowProfile(u,me=false){const b=el('button',me?'my-profile-card':'friend-row');b.type='button';const presence=u.presence||(me?'online':'offline');b.append(avatarNode(u,'','',presence));const text=el('span','row-text');const name=el('strong','',shownName(u));if(roleLabel(u.role))name.append(el('span','role-tag',roleLabel(u.role)));if(me)name.append(el('span','my-tag','나'));const sub=u.status_message?presenceLabel(presence)+' · '+u.status_message:presenceLabel(presence)+' · @'+u.username;text.append(name,el('small','',sub));b.append(text);if(!me&&u.favorite)b.append(el('span','friend-star','★'));b.addEventListener('click',()=>showProfile(u));b.addEventListener('dblclick',()=>{if(!me)openDirect(u).catch(e=>toast(e.message));});return b;}
 function renderFriends(){if(!currentUser)return;$('my-profile').replaceChildren(rowProfile(currentUser,true));const list=$('friend-list');list.replaceChildren();const q=$('list-search').value.trim().toLocaleLowerCase();const all=friendList.filter(u=>u.id!==currentUser.id&&!u.disabled);const matching=all.filter(u=>[shownName(u),u.username,u.status_message].some(v=>(v||'').toLocaleLowerCase().includes(q)));const cmp=(a,b)=>shownName(a).localeCompare(shownName(b),'ko');const favorite=matching.filter(u=>u.favorite).sort(cmp),others=matching.filter(u=>!u.favorite).sort(cmp);
  const section=(title,rows)=>{if(!rows.length)return;const label=el('div','section-label');label.append(el('span','',title),el('span','',String(rows.length)));list.append(label);rows.forEach(u=>list.append(rowProfile(u)));};
  section('즐겨찾기',favorite);section(q?'검색 결과':'친구',others);if(!matching.length)list.append(el('p','list-empty',q?'검색된 친구가 없습니다.':'등록된 친구가 없습니다.\n관리자가 사용자를 추가하면 여기에 표시됩니다.'));
 }
-function renderSettingsProfile(){if(currentUser)$('settings-profile').replaceChildren(rowProfile(currentUser,true));$('apk-deployment-button').hidden=currentUser?.role!=='superadmin';}
+function renderSettingsProfile(){if(currentUser)$('settings-profile').replaceChildren(rowProfile(currentUser,true));}
 function attachRoomLongPress(button,room){
  let timer=null,startX=0,startY=0;
  const cancel=()=>{if(timer){clearTimeout(timer);timer=null;}};
@@ -100,7 +127,7 @@ function attachRoomLongPress(button,room){
  for(const name of ['pointerup','pointercancel','pointerleave','contextmenu'])button.addEventListener(name,cancel);
 }
 function renderRoomItem(room){
- const b=el('button','room-button'+(currentRoom?.id===room.id?' active':''));b.type='button';b.setAttribute('aria-label',room.name+(room.unread?' · 읽지 않은 메시지 '+room.unread+'개':''));const avatarKind=room.kind==='auth'?'auth':room.kind==='chat'?'group':room.kind==='ai'?'ai':'';b.append(avatarNode(room.peer||{display_name:room.name},'',avatarKind));const text=el('span','row-text');const title=el('b','',room.name);if(room.kind==='ai')title.append(el('span','ai-room-badge','AI'));if(room.pinned)title.append(el('span','room-pin','  ⌖'));const emptyText=room.kind==='auth'?'나에게만 보이는 수신 메일':room.kind==='ai'?'AI에게 질문해 보세요':'대화를 시작해 보세요';text.append(title,el('small','',room.last_message||emptyText));const side=el('span','room-side');side.append(el('time','room-time',roomTime(room.updated_at||room.created_at)));if(room.unread)side.append(el('span','unread',room.unread>99?'99+':String(room.unread)));b.append(text,side);attachRoomLongPress(b,room);b.addEventListener('click',()=>{if(b.dataset.longPressed==='1'){b.dataset.longPressed='0';return;}selectRoom(room).catch(e=>toast(e.message));});b.addEventListener('contextmenu',e=>{e.preventDefault();if(b.dataset.longPressed!=='1')showRoomActions(room);});return b;
+ const b=el('button','room-button'+(currentRoom?.id===room.id?' active':''));b.type='button';b.setAttribute('aria-label',room.name+(room.unread?' · 읽지 않은 메시지 '+room.unread+'개':''));const avatarKind=room.kind==='auth'?'auth':room.kind==='chat'?'group':room.kind==='ai'?'ai':'';const avatarPresence=room.kind==='direct'?(room.peer?.presence||'offline'):room.kind==='ai'?(aiFriends[0]?.available?'online':'offline'):'';b.append(avatarNode(room.peer||{display_name:room.name},'',avatarKind,avatarPresence));const text=el('span','row-text');const title=el('b','',room.name);if(room.kind==='ai')title.append(el('span','ai-room-badge','AI'));if(room.pinned)title.append(el('span','room-pin','  ⌖'));const emptyText=room.kind==='auth'?'나에게만 보이는 수신 메일':room.kind==='ai'?'AI에게 질문해 보세요':'대화를 시작해 보세요';text.append(title,el('small','',room.last_message||emptyText));const side=el('span','room-side');side.append(el('time','room-time',roomTime(room.updated_at||room.created_at)));if(room.unread)side.append(el('span','unread',room.unread>99?'99+':String(room.unread)));b.append(text,side);attachRoomLongPress(b,room);b.addEventListener('click',()=>{if(b.dataset.longPressed==='1'){b.dataset.longPressed='0';return;}selectRoom(room).catch(e=>toast(e.message));});b.addEventListener('contextmenu',e=>{e.preventDefault();if(b.dataset.longPressed!=='1')showRoomActions(room);});return b;
 }
 function renderRooms(){const list=$('room-list');list.replaceChildren();const q=currentTab==='chats'?$('list-search').value.trim().toLocaleLowerCase():'';const nonAI=roomList.filter(r=>r.kind!=='ai');const rows=nonAI.filter(r=>[r.name,r.last_message,r.peer?.username].some(v=>(v||'').toLocaleLowerCase().includes(q)));$('chat-count').textContent=String(nonAI.length);
  for(const room of rows)list.append(renderRoomItem(room));
@@ -117,11 +144,20 @@ function renderAITab(){
  if(aiRows.length){
   const label=el('div','section-label');label.append(el('span','','AI 친구'),el('span','',String(aiRows.length)));friendsBox.append(label);
   for(const p of aiRows){
-   const b=el('button','friend-row ai-friend-row');b.type='button';b.append(avatarNode({display_name:p.name},'','ai'));
-   const text=el('span','row-text');text.append(el('strong','',p.name),el('small','',p.available?(p.description||'AI 대화'):(p.unavailable_reason||'현재 사용 불가')));
+   const row=el('div','ai-friend-card');
+   const b=el('button','friend-row ai-friend-row');b.type='button';
+   const aiPresence=p.available?'online':'offline';
+   b.append(avatarNode({display_name:p.name,avatar_revision:p.avatar_revision},'','ai',aiPresence));
+   const text=el('span','row-text');
+   const statusPrefix=p.available?'대화 가능':'연결 필요';
+   const subText=p.available?(statusPrefix+' · '+(p.status_message||p.description||'AI 대화')):(p.unavailable_reason||'현재 사용 불가');
+   text.append(el('strong','',p.name),el('small','',subText));
    b.append(text);if(!p.available)b.classList.add('unavailable');
    b.addEventListener('click',()=>openAIFriend(p).catch(e=>toast(e.message)));
-   friendsBox.append(b);
+   const editBtn=el('button','ai-profile-btn','아이콘');editBtn.type='button';editBtn.title='AI 프로필 아이콘·상태 변경';
+   editBtn.addEventListener('click',e=>{e.stopPropagation();editAIProfile().catch(err=>toast(err.message));});
+   row.append(b,editBtn);
+   friendsBox.append(row);
   }
  }
  const rooms=roomList.filter(r=>r.kind==='ai'&&[r.name,r.last_message].some(v=>(v||'').toLocaleLowerCase().includes(q)));
@@ -134,7 +170,7 @@ async function selectRoom(room,navigate=true){if(!room||!currentUser)return;if(c
  if(navigate&&location.protocol.startsWith('http'))history.pushState({room:room.id},'', '/?room='+encodeURIComponent(room.id));await reloadMessages(true);if(currentRoom?.id===room.id&&room.kind==='ai'){trackAIRequest(room.ai_request||null);trackAgentJob(room.agent_job||null);}
 }
 function closeConversation(navigate=true){if(typeof resetAutoHelp==='function')resetAutoHelp();if(currentRoom)drafts.set(currentRoom.id,$('message-text').value);currentRoom=null;loadingSerial++;displayedMessages=[];clearTimeout(aiPollTimer);clearTimeout(agentPollTimer);aiPollTimer=agentPollTimer=null;activeAIRequest=activeAgentJob=null;$('workspace').classList.remove('chat-open');$('chat-welcome').hidden=false;document.querySelector('.chat-header').hidden=true;$('messages').hidden=true;$('messages').replaceChildren();$('message-form').hidden=true;$('auth-note').hidden=true;$('ai-controls').hidden=true;$('new-message-jump').hidden=true;if(navigate)history.replaceState({tab:'chats'},'', '/');renderRooms();}
-function updateChatHeader(){const r=currentRoom;if(!r)return;const ai=r.kind==='ai';$('room-title').textContent=r.name;$('room-kind').textContent=r.kind==='direct'?'1:1 CHAT':r.kind==='auth'?'PRIVATE INBOX':ai?'AI CHAT':'GROUP CHAT';const model=ai?effectiveAIModel(r):null;$('room-description').textContent=r.kind==='auth'?'나에게만 보이는 수신 메일':r.kind==='direct'?(r.peer?.disabled?'사용 중지된 계정 · 새 메시지 전송 불가':r.peer?.status_message||'@'+(r.peer?.username||'')):ai?(model?model.name+' · '+model.provider_name:'AI 모델 설정 확인'):r.member_count+'명 참여';const avatarKind=r.kind==='auth'?'auth':r.kind==='chat'?'group':ai?'ai':'';$('header-avatar').replaceChildren(avatarNode(r.peer||{display_name:r.name},'small',avatarKind));$('message-form').hidden=ai?r.can_send===false:(!isChat(r)||r.can_send===false);$('auth-note').hidden=r.kind!=='auth';$('members-button').hidden=ai;$('conversation-help-button').hidden=!isChat(r);$('clear-ai-chat').hidden=!(ai||['direct','chat','auth'].includes(r.kind));$('clear-ai-chat').textContent=r.kind==='auth'?'내용 삭제':'대화 삭제';$('attach-button').hidden=false;$('ai-controls').hidden=!ai;$('pin-room').textContent=r.pinned?'★':'☆';$('pin-room').setAttribute('aria-pressed',String(!!r.pinned));if(ai)renderAIControls();else{activeAIRequest=null;$('message-text').disabled=false;$('send-button').disabled=false;}if(typeof syncComposer==='function')syncComposer();}
+function updateChatHeader(){const r=currentRoom;if(!r)return;const ai=r.kind==='ai';$('room-title').textContent=r.name;$('room-kind').textContent=r.kind==='direct'?'1:1 CHAT':r.kind==='auth'?'PRIVATE INBOX':ai?'AI CHAT':'GROUP CHAT';const model=ai?effectiveAIModel(r):null;const peerPresence=r.kind==='direct'?(r.peer?.presence||'offline'):'';const aiPresence=ai?currentAIPresence():'';const aiStateText=aiPresence==='working'?'응답 중…':aiPresence==='online'?'대화 가능':'연결 필요';const aiSub=[aiStateText,currentAIStatusMessage()||(model?model.name+' · '+model.provider_name:'AI 모델 설정 확인')].filter(Boolean).join(' · ');$('room-description').textContent=r.kind==='auth'?'나에게만 보이는 수신 메일':r.kind==='direct'?(r.peer?.disabled?'사용 중지된 계정 · 새 메시지 전송 불가':presenceLabel(peerPresence)+' · '+(r.peer?.status_message||'@'+(r.peer?.username||''))):ai?aiSub:r.member_count+'명 참여';const avatarKind=r.kind==='auth'?'auth':r.kind==='chat'?'group':ai?'ai':'';const headerPresence=r.kind==='direct'?peerPresence:ai?aiPresence:'';$('header-avatar').replaceChildren(avatarNode(r.peer||{display_name:r.name},'small',avatarKind,headerPresence));$('message-form').hidden=ai?r.can_send===false:(!isChat(r)||r.can_send===false);$('auth-note').hidden=r.kind!=='auth';$('members-button').hidden=ai;$('conversation-help-button').hidden=!isChat(r);$('clear-ai-chat').hidden=!(ai||['direct','chat','auth'].includes(r.kind));$('clear-ai-chat').textContent=r.kind==='auth'?'내용 삭제':'대화 삭제';$('attach-button').hidden=false;$('ai-controls').hidden=!ai;$('pin-room').textContent=r.pinned?'★':'☆';$('pin-room').setAttribute('aria-pressed',String(!!r.pinned));if(ai)renderAIControls();else{activeAIRequest=null;$('message-text').disabled=false;$('send-button').disabled=false;}if(typeof syncComposer==='function')syncComposer();}
 function renderTimeline(){const holder=$('messages');holder.replaceChildren();if(pageHasMore&&displayedMessages.length)holder.append(action(loadingOlder?'불러오는 중…':'이전 대화 보기',loadOlder,'secondary older'));
  if(!displayedMessages.length)holder.append(el('p','empty',currentRoom?.kind==='auth'?'아직 수신한 메일이 없습니다.':'첫 메시지로 대화를 시작해 보세요.'));
  let day='';for(const m of displayedMessages){const d=new Date(m.created_at*1000).toLocaleDateString('ko-KR',{year:'numeric',month:'long',day:'numeric',weekday:'short'});if(day!==d){holder.append(el('div','day-divider',d));day=d;}holder.append(renderMessage(m));}expireCards();}
@@ -142,7 +178,7 @@ async function reloadMessages(forceBottom=false){if(!currentRoom)return;const ro
  const first=result.messages[0]?.id||0,older=displayedMessages.filter(m=>m.id<first&&m.id>(result.cleared_through||0));displayedMessages=[...older,...result.messages];if(!older.length)pageHasMore=result.has_more;renderTimeline();if(typeof syncAutoHelp==='function')syncAutoHelp();if(wasBottom)container.scrollTop=container.scrollHeight;else{container.scrollTop=oldTop;if((displayedMessages.at(-1)?.id||0)>oldLast)$('new-message-jump').hidden=false;}if(wasBottom)await markVisibleRead();}
 async function loadOlder(){if(!currentRoom||loadingOlder||!displayedMessages.length)return;loadingOlder=true;const id=currentRoom.id,before=displayedMessages[0].id,serial=loadingSerial;try{const result=await api(`/rooms/${id}/messages?before=${before}&limit=100`);if(currentRoom?.id!==id||serial!==loadingSerial)return;const c=$('messages'),height=c.scrollHeight,top=c.scrollTop;const ids=new Set(displayedMessages.map(m=>m.id));displayedMessages=[...result.messages.filter(m=>!ids.has(m.id)),...displayedMessages].filter(m=>m.id>(result.cleared_through||0));pageHasMore=result.has_more;renderTimeline();c.scrollTop=top+c.scrollHeight-height;}catch(e){toast(e.message);}finally{loadingOlder=false;}}
 async function markVisibleRead(){const r=currentRoom;if(!r||document.hidden||!displayedMessages.length||!$('workspace').classList.contains('chat-open')||$('dialog').open)return;const c=$('messages');if(c.hidden||!c.getClientRects().length)return;if(c.scrollHeight-c.scrollTop-c.clientHeight>110)return;const last=displayedMessages.at(-1).id;if(last<=Math.max(r.last_read_id||0,lastReadSent)||readSending===last)return;readSending=last;try{await api(`/rooms/${r.id}/read`,'POST',{message_id:last});if(currentRoom?.id===r.id){lastReadSent=last;r.last_read_id=last;r.unread=0;renderRooms();}}catch{}finally{if(readSending===last)readSending=0;}}
-function renderMessage(m){const mine=m.user_id===currentUser?.id,aiAuthor=currentRoom?.kind==='ai'&&!m.user_id&&!!m.ai,wrap=el('article','message'+(mine?' mine':aiAuthor?' ai-message':''));wrap.dataset.id=String(m.id);const author=friendList.find(v=>v.id===m.user_id)||{username:m.username,display_name:m.display_name||m.username};if(!mine)wrap.append(avatarNode(author,'small',m.kind==='auth'?'auth':aiAuthor?'ai':''));const content=el('div','message-content');if(!mine){content.append(el('div','message-name',m.kind==='auth'?'메일 알림':aiAuthor?'AI':shownName(author)));if(aiAuthor){const meta=[m.ai.model_id,m.ai.effort&&m.ai.effort!=='provider_default'?m.ai.effort:''].filter(Boolean).join(' · ');if(meta)content.append(el('div','ai-message-meta',meta));}}const line=el('div','bubble-line');let box;
+function renderMessage(m){const mine=m.user_id===currentUser?.id,aiAuthor=currentRoom?.kind==='ai'&&!m.user_id,wrap=el('article','message'+(mine?' mine':aiAuthor?' ai-message':''));wrap.dataset.id=String(m.id);const author=friendList.find(v=>v.id===m.user_id)||{username:m.username,display_name:m.display_name||m.username};if(!mine)wrap.append(avatarNode(author,'small',m.kind==='auth'?'auth':aiAuthor?'ai':''));const content=el('div','message-content');if(!mine){content.append(el('div','message-name',m.kind==='auth'?'메일 알림':aiAuthor?'온테크 AI':shownName(author)));if(aiAuthor&&m.ai){const meta=[m.ai.model_id,m.ai.effort&&m.ai.effort!=='provider_default'?m.ai.effort:''].filter(Boolean).join(' · ');if(meta)content.append(el('div','ai-message-meta',meta));}}const line=el('div','bubble-line');let box;
  if(m.kind==='auth'){box=mailMessageCard(m);}
  else if(m.kind==='location_request'){box=locationRequestCard(m);}
  else if(m.kind==='location'){box=locationCard(m);}
@@ -167,15 +203,78 @@ function linkifyWebSources(node,text){
 }
 function showMessageActions(m){const body=dialog('메시지');if(m.kind==='text')body.append(action('텍스트 복사',async()=>{await navigator.clipboard.writeText(m.text);toast('복사했습니다.');$('dialog').close();},'secondary wide'));if(m.user_id===currentUser.id||(['chat','ai'].includes(currentRoom?.kind)&&currentRoom.owner_id===currentUser.id))body.append(action('메시지 삭제',async()=>{if(!confirm('메시지를 삭제할까요? 첨부파일도 함께 삭제됩니다.'))return;await api(`/messages/${m.id}`,'DELETE');displayedMessages=displayedMessages.map(row=>row.id===m.id?{...row,text:'',kind:'deleted',file:null}:row);renderTimeline();$('dialog').close();await reloadMessages();},'text-button danger wide'));}
 async function openDirect(user){if(user.disabled||user.id===currentUser.id)return;const r=await api('/rooms/direct','POST',{user_id:user.id});if($('dialog').open)$('dialog').close();await refreshRooms();currentTab='chats';switchTab('chats',false);await selectRoom(roomList.find(v=>v.id===r.id));}
-function showProfile(user){if(!currentUser)return;const me=user.id===currentUser.id,body=dialog(me?'내 프로필':'친구 프로필'),cover=el('div','profile-cover');cover.append(avatarNode(user,'large'),el('h2','',shownName(user)),el('p','',user.status_message||' '),el('div','profile-username','@'+user.username+(roleLabel(user.role)?' · '+roleLabel(user.role):'')));body.append(cover);const buttons=el('div','profile-actions');if(me)buttons.append(action('프로필 편집',editProfile,'primary'));else{buttons.append(action('1:1 대화',()=>openDirect(user),'primary'),action(user.favorite?'즐겨찾기 해제':'즐겨찾기',async()=>{await api('/friends/'+user.id,'PATCH',{favorite:!user.favorite});await refreshFriends();showProfile(friendList.find(v=>v.id===user.id)||user);},'secondary'));}buttons.append(action('이동 경로',()=>openLocationHistory(user),'secondary'));if(me)buttons.append(action('내 위치 조회 허용 설정',openHistorySettings,'secondary'));body.append(buttons);}
-async function editProfile(){const me=await api('/profile');if(!currentUser)return;const body=dialog('프로필 편집'),form=el('form','profile-form');form.noValidate=true;const previewBox=el('div','profile-cover');previewBox.append(avatarNode(me,'large'));body.append(previewBox);const[nameLabel,name]=field('친구에게 보이는 이름','text',me.display_name||me.username);name.maxLength=40;name.required=false;const statusLabel=el('label','','상태메시지'),status=el('textarea');status.rows=2;status.maxLength=120;status.value=me.status_message||'';statusLabel.append(status);const colors=el('div','color-picker');let color=me.avatar_color||'blue',photo,photoURL='';
- const repaint=()=>{previewBox.replaceChildren(avatarNode({...me,avatar_color:color,display_name:name.value||me.username,avatar_revision:photo===undefined?me.avatar_revision:''},'large'));if(photoURL){const image=el('img');image.src=photoURL;image.alt='선택한 프로필 사진';const holder=el('span','avatar large');holder.append(image);previewBox.replaceChildren(holder);}colors.querySelectorAll('button').forEach(b=>{b.classList.toggle('selected',b.dataset.color===color);b.setAttribute('aria-pressed',String(b.dataset.color===color));});};
+function showProfile(user){if(!currentUser)return;const me=user.id===currentUser.id,presence=user.presence||(me?'online':'offline'),body=dialog(me?'내 프로필':'친구 프로필'),cover=el('div','profile-cover');cover.append(avatarNode(user,'large','',presence),el('h2','',shownName(user)),presenceBadge(presence),el('p','',user.status_message||' '),el('div','profile-username','@'+user.username+(roleLabel(user.role)?' · '+roleLabel(user.role):'')));body.append(cover);const buttons=el('div','profile-actions');if(me)buttons.append(action('프로필 편집',editProfile,'primary'));else{buttons.append(action('1:1 대화',()=>openDirect(user),'primary'),action(user.favorite?'즐겨찾기 해제':'즐겨찾기',async()=>{await api('/friends/'+user.id,'PATCH',{favorite:!user.favorite});await refreshFriends();showProfile(friendList.find(v=>v.id===user.id)||user);},'secondary'));}buttons.append(action('이동 경로',()=>openLocationHistory(user),'secondary'));if(me)buttons.append(action('내 위치 조회 허용 설정',openHistorySettings,'secondary'));body.append(buttons);}
+async function editProfile(){const me=await api('/profile');if(!currentUser)return;const body=dialog('프로필 편집'),form=el('form','profile-form');form.noValidate=true;const previewBox=el('div','profile-cover');previewBox.append(avatarNode(me,'large','',me.presence||'online'));body.append(previewBox);const[nameLabel,name]=field('친구에게 보이는 이름','text',me.display_name||me.username);name.maxLength=40;name.required=false;const statusLabel=el('label','','상태메시지'),status=el('textarea');status.rows=2;status.maxLength=120;status.value=me.status_message||'';statusLabel.append(status);
+ const presencePicker=el('div','presence-picker');let presenceMode=me.presence_status||'auto';
+ const presenceChoices=[['auto','자동 (온라인)','online'],['away','자리비움','away'],['busy','바쁨','busy'],['offline','오프라인 표시','offline']];
+ const previewPresence=()=>presenceMode==='auto'?'online':presenceMode;
+ const colors=el('div','color-picker');let color=me.avatar_color||'blue',photo,photoURL='';
+ const repaint=()=>{const p=previewPresence();previewBox.replaceChildren(avatarNode({...me,avatar_color:color,display_name:name.value||me.username,avatar_revision:photo===undefined?me.avatar_revision:''},'large','',p),presenceBadge(p));if(photoURL){const image=el('img');image.src=photoURL;image.alt='선택한 프로필 사진';const holder=el('span','avatar large');holder.append(image);const wrap=el('span','avatar-wrap large');const dot=el('span','status-dot '+p);wrap.append(holder,dot);previewBox.replaceChildren(wrap,presenceBadge(p));}colors.querySelectorAll('button').forEach(b=>{b.classList.toggle('selected',b.dataset.color===color);b.setAttribute('aria-pressed',String(b.dataset.color===color));});presencePicker.querySelectorAll('button').forEach(b=>{const active=b.dataset.presence===presenceMode;b.classList.toggle('selected',active);b.setAttribute('aria-pressed',String(active));});};
+ for(const [val,label,dotKind] of presenceChoices){const b=el('button','presence-option');b.type='button';b.dataset.presence=val;b.append(el('i','presence-badge-dot '+dotKind),document.createTextNode(label));b.addEventListener('click',()=>{presenceMode=val;repaint();});presencePicker.append(b);}
  for(const c of ['blue','mint','rose','violet','gold','slate']){const b=action('',()=>{color=c;repaint();},c);b.dataset.color=c;b.setAttribute('aria-label',({blue:'파랑',mint:'민트',rose:'분홍',violet:'보라',gold:'골드',slate:'회색'})[c]);colors.append(b);}name.addEventListener('input',repaint);
  const input=el('input');input.type='file';input.accept='image/jpeg,image/png,image/webp';input.hidden=true;let photoBusy=false;
- input.addEventListener('change',async()=>{const f=input.files[0];if(!f)return;if(f.size>10*1024*1024){toast('10MB 이하의 사진을 선택하세요.');return;}photoBusy=true;save.disabled=true;try{photo=await cropAvatar(f);const image=el('img');const b=Uint8Array.from(atob(photo),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([b],{type:'image/jpeg'}));temporaryURLs.push(url);photoURL=url;image.src=url;image.alt='선택한 프로필 사진';const a=el('span','avatar large');a.append(image);previewBox.replaceChildren(a);}catch{toast('사진을 읽지 못했습니다. 다른 JPEG/PNG 사진을 선택하세요.');}finally{photoBusy=false;save.disabled=false;}});
+ input.addEventListener('change',async()=>{const f=input.files[0];if(!f)return;if(f.size>10*1024*1024){toast('10MB 이하의 사진을 선택하세요.');return;}photoBusy=true;save.disabled=true;try{photo=await cropAvatar(f);const b=Uint8Array.from(atob(photo),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([b],{type:'image/jpeg'}));temporaryURLs.push(url);photoURL=url;repaint();}catch{toast('사진을 읽지 못했습니다. 다른 JPEG/PNG 사진을 선택하세요.');}finally{photoBusy=false;save.disabled=false;}});
  const photoButtons=el('div','photo-controls');photoButtons.append(action('사진 선택',()=>input.click()),action('사진 삭제',()=>{photo='';photoURL='';repaint();},'text-button'));
- form.append(nameLabel,statusLabel,el('p','selection-note','프로필 배경 색상'),colors,photoButtons,input);addFormError(form);const save=el('button','primary wide','프로필 저장');save.type='submit';form.append(save);repaint();
- form.addEventListener('submit',async e=>{e.preventDefault();if(photoBusy)return;save.disabled=true;const data={display_name:name.value.trim(),status_message:status.value.trim(),avatar_color:color};if(photo!==undefined)data.avatar_image=photo;try{await api('/profile','PATCH',data);$('dialog').close();await Promise.all([refreshFriends(),refreshRooms()]);toast('프로필을 저장했습니다.');}catch(err){formError(form,err.message);}finally{save.disabled=false;}});body.append(form);}
+ form.append(nameLabel,statusLabel,el('p','selection-note','접속 상태 표시'),presencePicker,el('p','selection-note','프로필 배경 색상'),colors,photoButtons,input);addFormError(form);const save=el('button','primary wide','프로필 저장');save.type='submit';form.append(save);repaint();
+ form.addEventListener('submit',async e=>{e.preventDefault();if(photoBusy)return;save.disabled=true;const data={display_name:name.value.trim(),status_message:status.value.trim(),presence_status:presenceMode,avatar_color:color};if(photo!==undefined)data.avatar_image=photo;try{await api('/profile','PATCH',data);$('dialog').close();await Promise.all([refreshFriends(),refreshRooms()]);toast('프로필을 저장했습니다.');}catch(err){formError(form,err.message);}finally{save.disabled=false;}});body.append(form);}
+function showAIProfile(){
+ if(!currentUser)return;
+ const p=aiFriends[0]||{id:'ontech-ai',name:'온테크 AI',available:isAIEnabled()&&aiCatalog.models.length>0};
+ const presence=currentAIPresence(),stateLabel=presence==='working'?'응답 중…':presence==='online'?'대화 가능':'연결 필요';
+ const body=dialog('온테크 AI 프로필'),cover=el('div','profile-cover');
+ cover.append(avatarNode({display_name:p.name,avatar_revision:currentAIAvatarRevision()},'large','ai',presence),el('h2','',p.name||'온테크 AI'),presenceBadge(presence,stateLabel),el('p','',currentAIStatusMessage()||p.description||'개인 AI 대화와 서버 작업을 연결합니다.'));
+ body.append(cover);
+ const buttons=el('div','profile-actions');
+ buttons.append(action('프로필 아이콘 · 상태 편집',()=>editAIProfile().catch(e=>toast(e.message)),'primary'));
+ if(!currentRoom||currentRoom.kind!=='ai')buttons.append(action('AI 대화 열기',()=>{if($('dialog').open)$('dialog').close();openAIFriend(p).catch(e=>toast(e.message));},'secondary'));
+ body.append(buttons);
+}
+async function editAIProfile(){
+ if(!currentUser)return;
+ const body=dialog('온테크 AI 프로필 편집'),form=el('form','profile-form');form.noValidate=true;
+ const presence=currentAIPresence(),stateLabel=presence==='working'?'응답 중…':presence==='online'?'대화 가능':'연결 필요';
+ const previewBox=el('div','profile-cover');body.append(previewBox);
+ let photo,photoURL='';
+ const repaint=()=>{
+  const rev=photo===undefined?currentAIAvatarRevision():'';
+  previewBox.replaceChildren(avatarNode({display_name:'온테크 AI',avatar_revision:rev},'large','ai',presence),presenceBadge(presence,stateLabel));
+  if(photoURL){const image=el('img');image.src=photoURL;image.alt='선택한 AI 프로필 아이콘';const holder=el('span','avatar large ai');holder.append(image);const wrap=el('span','avatar-wrap large');wrap.append(holder,el('span','status-dot '+presence));previewBox.replaceChildren(wrap,presenceBadge(presence,stateLabel));}
+ };
+ const statusLabel=el('label','','AI 상태메시지'),statusInput=el('textarea');statusInput.rows=2;statusInput.maxLength=120;statusInput.placeholder='예: 무엇이든 편하게 물어보세요';statusInput.value=currentAIStatusMessage();statusLabel.append(statusInput);
+ const input=el('input');input.type='file';input.accept='image/jpeg,image/png,image/webp';input.hidden=true;let photoBusy=false;
+ input.addEventListener('change',async()=>{const f=input.files[0];if(!f)return;if(f.size>10*1024*1024){toast('10MB 이하의 이미지를 선택하세요.');return;}photoBusy=true;save.disabled=true;try{photo=await cropAvatar(f);const b=Uint8Array.from(atob(photo),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([b],{type:'image/jpeg'}));temporaryURLs.push(url);photoURL=url;repaint();}catch{toast('이미지를 읽지 못했습니다. JPEG/PNG/WebP 이미지를 선택하세요.');}finally{photoBusy=false;save.disabled=false;}});
+ const photoButtons=el('div','photo-controls');
+ photoButtons.append(action('이미지 선택',()=>input.click()),action('기본 아이콘으로 복원',()=>{photo='';photoURL='';repaint();},'text-button'));
+ form.append(statusLabel,el('p','selection-note','직접 아이콘 변경'),photoButtons,input);
+ addFormError(form);
+ const save=el('button','primary wide','AI 프로필 저장');save.type='submit';form.append(save);repaint();
+ form.addEventListener('submit',async e=>{e.preventDefault();if(photoBusy)return;save.disabled=true;const data={status_message:statusInput.value.trim()};if(photo!==undefined)data.avatar_image=photo;try{const res=await api('/ai/profile','PATCH',data);currentUser.ai_avatar_revision=res.avatar_revision||'';currentUser.ai_status_message=res.status_message||'';$('dialog').close();await Promise.all([refreshAIFriends(),refreshRooms()]);if(currentRoom?.kind==='ai'){updateChatHeader();renderTimeline();}toast('AI 프로필을 저장했습니다.');}catch(err){formError(form,err.message);}finally{save.disabled=false;}});
+ body.append(form);
+ const aiSelfBox=el('div','ai-self-avatar-box');
+ const [themeLabel,themeInput]=field('AI에게 새 아이콘 맡기기 (선택)','text','');themeInput.required=false;themeInput.maxLength=80;themeInput.placeholder='예: 귀여운 파란 로봇 (비워두면 AI가 스스로 선택)';
+ const selfBtn=action('AI가 스스로 아이콘 만들어 바꾸기',async()=>{
+  selfBtn.disabled=true;
+  try{
+   let targetRoom=currentRoom?.kind==='ai'?currentRoom:roomList.find(r=>r.kind==='ai');
+   if(!targetRoom){
+    const p=aiFriends[0];if(!p?.available)throw new Error(p?.unavailable_reason||'사용 가능한 AI 모델이 없습니다.');
+    const opened=await api('/ai/friends/'+encodeURIComponent(p.id)+'/open','POST',{});
+    await refreshRooms();targetRoom=roomList.find(r=>r.id===opened.id);
+   }
+   if(!targetRoom)throw new Error('AI 대화방을 열지 못했습니다.');
+   const theme=themeInput.value.trim();
+   const promptText=theme?`네 프로필 아이콘을 "${theme}" 느낌의 깔끔한 정사각형 아이콘 이미지로 새로 만들어서 바로 적용해 줘.`:'네가 온테크 AI에 가장 잘 어울리는 깔끔한 정사각형 프로필 아이콘 이미지를 스스로 정해서 새로 만들고 바로 적용해 줘.';
+   $('dialog').close();
+   if(currentRoom?.id!==targetRoom.id)await selectRoom(targetRoom);
+   const created=await api(`/rooms/${targetRoom.id}/ai/messages`,'POST',{text:promptText,client_id:crypto.randomUUID()});
+   if(created.agent_job)trackAgentJob(created.agent_job);else if(created.ai_request)trackAIRequest(created.ai_request);
+   await Promise.all([reloadMessages(true),refreshRooms()]);
+   toast('AI에게 새 프로필 아이콘 생성과 적용을 요청했습니다.');
+  }catch(err){toast(err.message);}finally{selfBtn.disabled=false;}
+ },'secondary wide');
+ aiSelfBox.append(themeLabel,selfBtn,el('p','dialog-note','AI 대화창에서 "프로필 아이콘을 고양이로 바꿔줘"처럼 말해도 AI가 직접 이미지를 만들어 아이콘을 바꿉니다.'));
+ body.append(aiSelfBox);
+}
 async function cropAvatar(file){const image=await createImageBitmap(file);try{const c=document.createElement('canvas');c.width=c.height=160;const ctx=c.getContext('2d');ctx.fillStyle='#ffffff';ctx.fillRect(0,0,160,160);const s=Math.min(image.width,image.height);ctx.drawImage(image,(image.width-s)/2,(image.height-s)/2,s,s,0,0,160,160);const data=c.toDataURL('image/jpeg',.8).split(',')[1];if(data.length>60000)throw new Error('Image too large');return data;}finally{image.close();}}
 function showRoomActions(room){
  if(!currentUser||!room)return;
@@ -184,6 +283,7 @@ function showRoomActions(room){
  const remove=action('대화방 삭제',()=>deleteListedRoom(room,remove,body),'text-button danger wide');
  remove.dataset.roomAction='delete';body.append(remove);
  body.append(action(room.pinned?'상단 고정 해제':'채팅 목록 상단 고정',async()=>{await api(`/rooms/${room.id}/preference`,'PATCH',{pinned:!room.pinned});$('dialog').close();await refreshRooms();},'secondary wide'));
+ if(room.kind==='ai')body.append(action('AI 프로필 아이콘 · 상태 변경',()=>editAIProfile().catch(e=>toast(e.message)),'secondary wide'));
  if(room.kind==='direct'&&room.peer)body.append(action('상대 프로필 보기',()=>showProfile(room.peer),'text-button wide'));
  if(room.kind==='chat')body.append(action('대화방 나가기',async()=>{if(!confirm('이 대화방에서 나갈까요? 이후 메시지와 파일에 접근할 수 없습니다. 방장이라면 다른 참여자에게 방장이 자동으로 넘어갑니다.'))return;try{const result=await api(`/rooms/${room.id}/leave`,'POST',{});$('dialog').close();if(currentRoom?.id===room.id)closeConversation();await refreshRooms();toast(result.new_owner?'대화방에서 나갔습니다. 새 방장: '+result.new_owner:'대화방에서 나갔습니다.');}catch(e){toast(e.message);}},'text-button danger wide'));
  body.append(el('p','dialog-note','대화방 삭제는 내 목록과 이전 기록에만 적용됩니다. 상대방의 대화는 유지되며 새 메시지가 오면 목록에 다시 표시됩니다.'));
@@ -270,14 +370,14 @@ function trackAgentJob(q){
 }
 async function pollAgentJob(roomID,jobID,epoch){
  if(epoch!==messengerEpoch||currentRoom?.id!==roomID||currentRoom.kind!=='ai')return;
- try{const q=await api('/agent/jobs/'+encodeURIComponent(jobID));if(epoch!==messengerEpoch||currentRoom?.id!==roomID||activeAgentJob?.id!==jobID)return;trackAgentJob(q);if(!['queued','planning','running'].includes(q.status)){await Promise.all([reloadMessages(true),refreshRooms()]);}}
+ try{const q=await api('/agent/jobs/'+encodeURIComponent(jobID));if(epoch!==messengerEpoch||currentRoom?.id!==roomID||activeAgentJob?.id!==jobID)return;trackAgentJob(q);if(!['queued','planning','running'].includes(q.status)){await Promise.all([refreshAIFriends(),reloadMessages(true),refreshRooms()]);}}
  catch(e){if(activeAgentJob?.id!==jobID)return;if(e.status===404){trackAgentJob(null);await refreshRooms();return;}if(currentRoom?.id===roomID){$('ai-request-status').textContent='상태 확인 재시도 중 · '+e.message;agentPollTimer=setTimeout(()=>pollAgentJob(roomID,jobID,epoch),1600);}}
 }
 
 $('message-text').addEventListener('input',sizeComposer);
 $('list-search').addEventListener('input',()=>currentTab==='friends'?renderFriends():currentTab==='ai'?renderAITab():renderRooms());$('search-clear').addEventListener('click',()=>{$('list-search').value='';$('list-search').dispatchEvent(new Event('input'));$('list-search').focus();});
 for(const b of document.querySelectorAll('.tab-button'))b.addEventListener('click',()=>switchTab(b.dataset.tab));
-$('chat-back').addEventListener('click',()=>{const wasAI=currentRoom?.kind==='ai';closeConversation();switchTab(wasAI&&isAIEnabled()?'ai':'chats',false);});$('welcome-friends').addEventListener('click',()=>{switchTab('friends');$('list-search').focus();});$('edit-profile-button').addEventListener('click',()=>editProfile().catch(e=>toast(e.message)));$('auth-open-button').addEventListener('click',()=>{const r=roomList.find(r=>r.kind==='auth');if(r)selectRoom(r).catch(e=>toast(e.message));});$('chat-peer').addEventListener('click',()=>{if(currentRoom?.kind==='direct'&&currentRoom.peer)showProfile(currentRoom.peer);});$('pin-room').addEventListener('click',async()=>{if(!currentRoom)return;try{await api(`/rooms/${currentRoom.id}/preference`,'PATCH',{pinned:!currentRoom.pinned});await refreshRooms();}catch(e){toast(e.message);}});
+$('chat-back').addEventListener('click',()=>{const wasAI=currentRoom?.kind==='ai';closeConversation();switchTab(wasAI&&isAIEnabled()?'ai':'chats',false);});$('welcome-friends').addEventListener('click',()=>{switchTab('friends');$('list-search').focus();});$('edit-profile-button').addEventListener('click',()=>editProfile().catch(e=>toast(e.message)));$('auth-open-button').addEventListener('click',()=>{const r=roomList.find(r=>r.kind==='auth');if(r)selectRoom(r).catch(e=>toast(e.message));});$('chat-peer').addEventListener('click',()=>{if(currentRoom?.kind==='direct'&&currentRoom.peer)showProfile(currentRoom.peer);else if(currentRoom?.kind==='ai')showAIProfile();});$('pin-room').addEventListener('click',async()=>{if(!currentRoom)return;try{await api(`/rooms/${currentRoom.id}/preference`,'PATCH',{pinned:!currentRoom.pinned});await refreshRooms();}catch(e){toast(e.message);}});
 // Replace only this UI button's legacy handler; all server settings helpers stay unchanged.
 const oldNew=$('new-room-button'),newNew=oldNew.cloneNode(true);oldNew.replaceWith(newNew);newNew.addEventListener('click',showNewGroup);
 $('messages').addEventListener('scroll',()=>{if($('messages').scrollHeight-$('messages').scrollTop-$('messages').clientHeight<100){$('new-message-jump').hidden=true;markVisibleRead();}},{passive:true});$('new-message-jump').addEventListener('click',()=>{$('messages').scrollTop=$('messages').scrollHeight;markVisibleRead();});
@@ -330,8 +430,7 @@ function locationCard(m){
 }
 setInterval(()=>{for(const box of document.querySelectorAll('[data-location-expires]'))if(+box.dataset.locationExpires<=Date.now()/1000)box.replaceChildren(el('span','','공유 위치의 보관 기간이 끝났습니다.'));},1000);
 
-$('app-update-button').addEventListener('click',()=>nativeFeature('app-update'));
-$('apk-deployment-button').addEventListener('click',()=>showSettings('updates'));
+$('app-update-button').addEventListener('click',()=>{if(/OnTechChatAndroid\//.test(navigator.userAgent))nativeFeature('app-update');else window.open('https://play.google.com/store/apps/details?id=com.ontechdev.chat','_blank','noopener,noreferrer');});
 
 // 조회 상태와 좌표는 채팅 메시지 대신 독립 팝업에서만 표시합니다.
 async function askFriendLocation(user){

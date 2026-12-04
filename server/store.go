@@ -19,9 +19,13 @@ type User struct {
 	LocationRequestsDisabled bool            `json:"location_requests_disabled,omitempty"`
 	DisplayName              string          `json:"display_name,omitempty"`
 	StatusMessage            string          `json:"status_message,omitempty"`
+	PresenceStatus           string          `json:"presence_status,omitempty"`
 	AvatarColor              string          `json:"avatar_color,omitempty"`
 	AvatarImage              string          `json:"avatar_image,omitempty"`
 	AvatarRevision           string          `json:"avatar_revision,omitempty"`
+	AIAvatarImage            string          `json:"ai_avatar_image,omitempty"`
+	AIAvatarRevision         string          `json:"ai_avatar_revision,omitempty"`
+	AIStatusMessage          string          `json:"ai_status_message,omitempty"`
 	Favorites                map[string]bool `json:"favorites,omitempty"`
 	PinnedRooms              map[string]bool `json:"pinned_rooms,omitempty"`
 	ID                       string          `json:"id"`

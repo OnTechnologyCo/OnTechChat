@@ -1,8 +1,10 @@
 package server
 
 import (
+	"encoding/base64"
 	"net/http"
 	"sort"
+	"strings"
 )
 
 const defaultAIProfileID = "ontech-ai"
@@ -119,9 +121,21 @@ func (a *App) aiFriends(w http.ResponseWriter, r *http.Request, u User) {
 				}
 			}
 			roomID := st.AIDefaultRooms[aiDefaultRoomKey(u.ID, profile.ID)]
+			owner := st.Users[u.ID]
+			aiPresence := "offline"
+			if available {
+				aiPresence = "online"
+			}
+			desc := profile.Description
+			if strings.TrimSpace(owner.AIStatusMessage) != "" {
+				desc = owner.AIStatusMessage
+			}
 			out = append(out, map[string]any{
 				"id": profile.ID, "name": profile.Name, "avatar": profile.Avatar,
-				"description": profile.Description, "enabled": profile.Enabled,
+				"avatar_revision": owner.AIAvatarRevision,
+				"status_message":  owner.AIStatusMessage,
+				"presence":        aiPresence,
+				"description":     desc, "enabled": profile.Enabled,
 				"available": available, "unavailable_reason": reason,
 				"default_model_id": defaultModel, "default_room_id": roomID,
 			})
@@ -268,4 +282,83 @@ func (a *App) setAIFriendDefaultRoom(w http.ResponseWriter, r *http.Request, u U
 	}
 	a.changed(in.RoomID)
 	respond(w, 200, map[string]bool{"ok": true})
+}
+
+func (a *App) aiAvatar(w http.ResponseWriter, r *http.Request, u User) {
+	var data []byte
+	e := a.store.view(func(st *State) error {
+		v, ok := st.Users[u.ID]
+		if !ok || v.Disabled || v.AIAvatarImage == "" {
+			return notfound()
+		}
+		var err error
+		data, err = base64.StdEncoding.DecodeString(v.AIAvatarImage)
+		return err
+	})
+	if e != nil {
+		fail(w, e)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Content-Disposition", "inline")
+	w.WriteHeader(200)
+	_, _ = w.Write(data)
+}
+
+func (a *App) updateAIProfile(w http.ResponseWriter, r *http.Request, u User) {
+	var in struct {
+		AvatarImage   *string `json:"avatar_image"`
+		StatusMessage *string `json:"status_message"`
+	}
+	if e := decode(w, r, &in); e != nil {
+		fail(w, e)
+		return
+	}
+	var img string
+	if in.AvatarImage != nil && *in.AvatarImage != "" {
+		var e error
+		img, e = normalizedAvatar(*in.AvatarImage)
+		if e != nil {
+			fail(w, e)
+			return
+		}
+	}
+	var statusMsg string
+	if in.StatusMessage != nil {
+		statusMsg = strings.TrimSpace(*in.StatusMessage)
+		if !validProfileText(statusMsg, 120) {
+			fail(w, bad("AI 상태메시지는 120자 이하입니다. 제어 문자는 사용할 수 없습니다."))
+			return
+		}
+	}
+	var rev, savedStatus string
+	e := a.store.update(func(st *State) error {
+		v, ok := st.Users[u.ID]
+		if !ok || v.Disabled {
+			return forbidden()
+		}
+		if in.AvatarImage != nil {
+			v.AIAvatarImage = img
+			v.AIAvatarRevision = ""
+			if img != "" {
+				v.AIAvatarRevision = digest(img)[:16]
+			}
+		}
+		if in.StatusMessage != nil {
+			v.AIStatusMessage = statusMsg
+		}
+		st.Users[u.ID] = v
+		rev = v.AIAvatarRevision
+		savedStatus = v.AIStatusMessage
+		return nil
+	})
+	if e != nil {
+		fail(w, e)
+		return
+	}
+	a.hub.publish([]string{u.ID}, "")
+	respond(w, 200, map[string]any{
+		"avatar_revision": rev,
+		"status_message":  savedStatus,
+	})
 }

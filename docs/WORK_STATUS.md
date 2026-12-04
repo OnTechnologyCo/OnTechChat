@@ -1,3 +1,25 @@
+# 완료 — 2026-12-05 GitHub 업데이트 제거(Play 스토어 전용), 프로필 접속 상태표시, AI 프로필 아이콘 변경(직접 선택 + AI 스스로 변경) (v1.15.48 / Android 1.8.14)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.48` / 트레이 `1.15.48` / Android `1.8.14` (`versionCode 194`).
+- **GitHub 업데이트 기능·버튼 삭제 (Play 스토어 전용 업데이트)**:
+  - `server/github_updates.go`, `server/github_updates_test.go`, `android/OnTechChat/Core/GitHubUpdates.cs`, `android/Tests/GitHubUpdateTests.cs` 삭제.
+  - `server/app.go`: `GET /api/app-updates/github` 및 `releaseUpdates` 캐시 제거.
+  - `server/web/index.html`, `server/web/messenger.js`, `server/web/settings.js`: 메뉴의 `GitHub 업데이트 · 설치 파일` 버튼과 `서버 설정 → 업데이트` 탭 제거. `앱 업데이트 확인` 버튼은 Google Play 스토어(`market://details?id=com.ontechdev.chat` / 웹 fallback)만 열도록 정리.
+  - `android/OnTechChat/AppUpdates.cs`, `android/OnTechChat/MainActivity.cs`: 모든 빌드에서 GitHub APK 다운로드·설치 로직을 제거하고 Play 스토어 업데이트 화면만 열도록 단순화.
+- **프로필 접속 상태표시 (사용자 + AI)**:
+  - `server/store.go`, `server/app.go`, `server/chat.go`, `server/messenger.go`: `User.PresenceStatus`(`auto` / `away` / `busy` / `offline`) 및 SSE `Hub` 실시간 접속 상태(`isOnline` 0↔1 전환 시 `directoryChanged`) 구현. `GET /api/me`, `GET /api/friends`, `GET /api/profile`, `PATCH /api/profile`, `GET /api/rooms` peer에 `presence`·`presence_status` 포함.
+  - `server/web/messenger.js`, `server/web/messenger.css`: 친구 목록·내 프로필·1:1 채팅 목록·채팅방 헤더·프로필 팝업 아바타 우측 하단에 상태 점(초록 온라인 / 노랑 자리비움 / 빨강 바쁨 / 파랑 AI 응답 중 / 회색 오프라인)과 상태 배지 표시, 프로필 편집에서 접속 상태 선택 지원.
+- **온테크 AI 프로필 아이콘 변경 (직접 이미지 선택 + AI 스스로 변경) 및 AI 상태메시지**:
+  - `server/ai_friends.go`, `server/messenger.go`, `server/app.go`: 사용자별 격리 저장(`User.AIAvatarImage`, `AIAvatarRevision`, `AIStatusMessage`), `GET /api/ai/avatar`, `PATCH /api/ai/profile`, 서버 측 자동 정사각형 중앙 크롭·리사이즈(`resizeAvatarFromBytes`, 160×160 JPEG ≤ 45KB) 구현.
+  - `server/agent_planner.go`, `server/agent_jobs.go`: `AgentPlannerTurn.AIAvatarAction` (`""` / `"apply_generated"` / `"reset"`) 및 폴백 감지(`detectFallbackAIAvatarAction`) 추가 — AI 대화창에서 아이콘 변경을 요청하면 이미지 생성 도구로 이미지를 생성(또는 최근 첨부 이미지 사용)해 자동으로 AI 프로필 아이콘에 적용·실시간 반영.
+  - `server/web/messenger.js`: AI 대화 탭 `아이콘` 버튼, AI 채팅방 헤더 클릭(`showAIProfile`), AI 방 메뉴에서 직접 이미지 선택·기본 복원·AI 상태메시지 편집·`AI가 스스로 아이콘 만들어 바꾸기` 원클릭 요청 지원.
+- **검증 및 배포 파일** (실제 PC 설치 및 휴대전화 Play 스토어 업로드는 배포 후 확인 필요):
+  - `node --check` (`messenger.js`, `settings.js`), `server` 테스트(`TestProfilePresenceAndAIProfileAvatar` 포함 17건 통과, `6.204s`), `android/Tests` 202건 + `NotificationPolicy.Tests` 22건 통과.
+  - `build.ps1 -Target Android`, `-Target PlayStore`, `-Target Server -Validation HTTPSSetup` 모두 통과.
+  - `output/OnTechChat-Server-Setup-v1.15.48-x64.exe`: `34408317` bytes / SHA256 `c9790bc67750f51d43006f8a8959beeeda8b1bf7522fb3c9e4569d5ae165d1b1`.
+  - `output/OnTechChat-v1.8.14-arm64.apk`: `28495452` bytes / SHA256 `c4aea972989e07df673b98fdc3e22beee34ad016e52d64ef36dcf96868b7a31b`.
+  - `output/OnTechChat-v1.8.14-play.aab`: `28319794` bytes / SHA256 `66983f834a0653080d4222490a947d55341b92e0a312a5c3e76a7ccc6f4912f6` (`REQUEST_INSTALL_PACKAGES` 없음 검증).
+
 # 완료 — 2026-12-05 Antigravity CLI 생성 이미지 채팅 첨부 전달 및 실시간 갱신 수정 (v1.15.47)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.47` / 트레이 `1.15.47` / Android `1.8.13` (`versionCode 193`).

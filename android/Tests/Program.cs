@@ -358,7 +358,6 @@ Check("GPS history only disables on genuine server revocation, not proxy or tran
             throw new Exception($"transient error disabled GPS: {transient.Status}/{transient.Code}");
 });
 
-await GitHubUpdateTests.Run(Check);
 Console.WriteLine($"TOTAL PASSED: {passed}");
 sealed class FakeHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
 {

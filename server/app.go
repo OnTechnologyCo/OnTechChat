@@ -36,7 +36,6 @@ type App struct {
 	passwordSlots    chan struct{}
 	apkSlots         chan struct{}
 	stateMu          sync.Mutex
-	releaseUpdates   githubUpdateCache
 	mailState        string
 	mailChecked      int64
 	mailRunMu        sync.Mutex
@@ -59,28 +58,40 @@ type Hub struct {
 	subs map[string]map[chan string]bool
 }
 
+func (h *Hub) isOnline(user string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.subs[user]) > 0
+}
 func (h *Hub) subscribe(user string) (chan string, func(), bool) {
+	ch, unsub, _, ok := h.subscribeWithPresence(user)
+	return ch, func() { _ = unsub() }, ok
+}
+func (h *Hub) subscribeWithPresence(user string) (chan string, func() bool, bool, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.subs == nil {
 		h.subs = map[string]map[chan string]bool{}
 	}
 	if len(h.subs[user]) >= 8 {
-		return nil, func() {}, false
+		return nil, func() bool { return false }, false, false
 	}
+	wasOffline := len(h.subs[user]) == 0
 	ch := make(chan string, 16)
 	if h.subs[user] == nil {
 		h.subs[user] = map[chan string]bool{}
 	}
 	h.subs[user][ch] = true
-	return ch, func() {
+	return ch, func() bool {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		delete(h.subs[user], ch)
 		if len(h.subs[user]) == 0 {
 			delete(h.subs, user)
+			return true
 		}
-	}, true
+		return false
+	}, wasOffline, true
 }
 func (h *Hub) publish(users []string, room string) {
 	h.mu.Lock()
@@ -284,7 +295,14 @@ func (a *App) identify(r *http.Request) (User, error) {
 	return u, nil
 }
 func publicUser(u User) map[string]any {
-	return map[string]any{"id": u.ID, "username": u.Username, "role": u.Role, "disabled": u.Disabled, "agent_enabled": u.AgentEnabled, "created_at": u.Created, "display_name": displayName(u), "status_message": u.StatusMessage, "avatar_color": avatarColor(u), "avatar_revision": u.AvatarRevision}
+	return map[string]any{
+		"id": u.ID, "username": u.Username, "role": u.Role, "disabled": u.Disabled,
+		"agent_enabled": u.AgentEnabled, "created_at": u.Created,
+		"display_name": displayName(u), "status_message": u.StatusMessage,
+		"presence_status": presenceSetting(u.PresenceStatus),
+		"avatar_color": avatarColor(u), "avatar_revision": u.AvatarRevision,
+		"ai_avatar_revision": u.AIAvatarRevision, "ai_status_message": u.AIStatusMessage,
+	}
 }
 func (a *App) secureCookie(r *http.Request) bool {
 	return r.TLS != nil || (a.cfg.PublicURL != "" && sameAuthority("https", r.Host, originHost(a.cfg.PublicURL)))
@@ -327,7 +345,9 @@ func (a *App) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /api/me", auth(func(w http.ResponseWriter, r *http.Request, u User) {
 		a.setSessionCookie(w, r, tokenFrom(r))
-		respond(w, 200, publicUser(u))
+		out := publicUser(u)
+		out["presence"] = effectivePresence(u, a.hub.isOnline(u.ID))
+		respond(w, 200, out)
 	}))
 	mux.HandleFunc("POST /api/logout", auth(a.logout))
 	mux.HandleFunc("POST /api/password", auth(a.changePassword))
@@ -348,6 +368,8 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/rooms/direct", auth(a.openDirect))
 	mux.HandleFunc("GET /api/ai/catalog", auth(a.aiCatalog))
 	mux.HandleFunc("GET /api/ai/friends", auth(a.aiFriends))
+	mux.HandleFunc("GET /api/ai/avatar", auth(a.aiAvatar))
+	mux.HandleFunc("PATCH /api/ai/profile", auth(a.updateAIProfile))
 	mux.HandleFunc("POST /api/ai/friends/{id}/open", auth(a.openAIFriend))
 	mux.HandleFunc("PATCH /api/ai/friends/{id}/default-room", auth(a.setAIFriendDefaultRoom))
 	mux.HandleFunc("POST /api/rooms/ai", auth(a.createAIRoom))
@@ -404,7 +426,6 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/app-updates/android", auth(a.availableAPK))
 	mux.HandleFunc("GET /api/app-updates/android/{file}", auth(a.downloadAPK))
 	mux.HandleFunc("GET /api/app-updates/deployment", auth(a.apkDeployment))
-	mux.HandleFunc("GET /api/app-updates/github", auth(a.githubUpdates))
 	mux.HandleFunc("DELETE /api/messages/{id}", auth(a.deleteMessage))
 	mux.HandleFunc("DELETE /api/rooms/{room}/ai/messages", auth(a.clearAIConversation))
 	mux.HandleFunc("DELETE /api/rooms/{room}/messages", auth(a.clearChatConversation))

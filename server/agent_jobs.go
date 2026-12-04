@@ -460,7 +460,8 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 			directMsgs = append(directMsgs, conversation...)
 			directMsgs = append(directMsgs, AIWireMessage{Role: "user", Content: q.RequestText})
 			if res, directErr := m.app.aiExecutor.Execute(ctx, provider, model, q.Effort, directMsgs); directErr == nil && strings.TrimSpace(res.Content) != "" {
-				if err = m.finishSuccess(q, strings.TrimSpace(res.Content), media); err != nil {
+				avatarAction := detectFallbackAIAvatarAction(q.RequestText, media)
+				if err = m.finishSuccessWithAvatar(q, strings.TrimSpace(res.Content), avatarAction, media); err != nil {
 					m.finishError(q, AIExecutionError{Code: "AGENT_STORAGE_FAILED", Public: "작업 결과를 저장하지 못했습니다."})
 				}
 				return
@@ -476,7 +477,11 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 				m.finishError(q, AIExecutionError{Code: "AGENT_EMPTY_FINAL", Public: "AI가 작업 결과를 반환하지 않았습니다."})
 				return
 			}
-			if err = m.finishSuccess(q, final, media); err != nil {
+			avatarAction := turn.AIAvatarAction
+			if avatarAction == "" {
+				avatarAction = detectFallbackAIAvatarAction(q.RequestText, media)
+			}
+			if err = m.finishSuccessWithAvatar(q, final, avatarAction, media); err != nil {
 				m.finishError(q, AIExecutionError{Code: "AGENT_STORAGE_FAILED", Public: "작업 결과를 저장하지 못했습니다."})
 			}
 			return
@@ -915,8 +920,77 @@ func (m *agentJobManager) registerArtifact(q AgentJob, project AgentProject, rel
 	return artifact, err
 }
 
+func detectFallbackAIAvatarAction(req string, media *aiMedia) string {
+	low := strings.ToLower(req)
+	mentionsProfile := strings.Contains(low, "프로필") || strings.Contains(low, "아이콘") || strings.Contains(low, "아바타") || strings.Contains(low, "avatar") || strings.Contains(low, "profile icon")
+	if !mentionsProfile {
+		return ""
+	}
+	if strings.Contains(low, "기본") || strings.Contains(low, "원래") || strings.Contains(low, "복원") || strings.Contains(low, "초기화") || strings.Contains(low, "삭제") || strings.Contains(low, "reset") {
+		if strings.Contains(low, "바꿔") || strings.Contains(low, "돌려") || strings.Contains(low, "되돌") || strings.Contains(low, "복원") || strings.Contains(low, "초기화") || strings.Contains(low, "삭제") || strings.Contains(low, "reset") {
+			return "reset"
+		}
+	}
+	wantsChange := strings.Contains(low, "바꿔") || strings.Contains(low, "바꾸") || strings.Contains(low, "변경") || strings.Contains(low, "설정") || strings.Contains(low, "적용") || strings.Contains(low, "change") || strings.Contains(low, "set ")
+	if wantsChange && media != nil && len(media.Generated) > 0 {
+		return "apply_generated"
+	}
+	return ""
+}
+
+func applyAIAvatarChange(st *State, ownerID, action string, media *aiMedia) bool {
+	if action == "" {
+		return false
+	}
+	u, ok := st.Users[ownerID]
+	if !ok || u.Disabled {
+		return false
+	}
+	switch action {
+	case "reset":
+		if u.AIAvatarImage == "" && u.AIAvatarRevision == "" {
+			return false
+		}
+		u.AIAvatarImage = ""
+		u.AIAvatarRevision = ""
+		st.Users[ownerID] = u
+		return true
+	case "apply_generated":
+		var raw []byte
+		if media != nil {
+			if len(media.Generated) > 0 {
+				raw = media.Generated[0].Data
+			} else {
+				for _, in := range media.Inputs {
+					if len(in.Data) > 0 && in.ImagePath != "" {
+						raw = in.Data
+						break
+					}
+				}
+			}
+		}
+		if len(raw) == 0 {
+			return false
+		}
+		encoded, err := resizeAvatarFromBytes(raw)
+		if err != nil {
+			return false
+		}
+		u.AIAvatarImage = encoded
+		u.AIAvatarRevision = digest(encoded)[:16]
+		st.Users[ownerID] = u
+		return true
+	}
+	return false
+}
+
 func (m *agentJobManager) finishSuccess(q AgentJob, final string, inputs ...*aiMedia) error {
+	return m.finishSuccessWithAvatar(q, final, "", inputs...)
+}
+
+func (m *agentJobManager) finishSuccessWithAvatar(q AgentJob, final, aiAvatarAction string, inputs ...*aiMedia) error {
 	media := firstAIMedia(inputs)
+	avatarUpdated := false
 	err := m.app.commitAIMedia(q.OwnerID, q.RoomID, media, func(st *State, created *[]string) error {
 		current, ok := st.AgentJobs[q.ID]
 		if !ok || (current.Status != agentPlanning && current.Status != agentRunning) {
@@ -947,6 +1021,7 @@ func (m *agentJobManager) finishSuccess(q AgentJob, final string, inputs ...*aiM
 				return e
 			}
 		}
+		avatarUpdated = applyAIAvatarChange(st, q.OwnerID, aiAvatarAction, media)
 		current.Status = agentCompleted
 		current.AnswerMessage = msg.ID
 		current.ErrorCode, current.Error = "", ""
@@ -961,7 +1036,11 @@ func (m *agentJobManager) finishSuccess(q AgentJob, final string, inputs ...*aiM
 		return nil
 	})
 	if err == nil {
-		m.app.changed(q.RoomID)
+		if avatarUpdated {
+			m.app.changed(q.RoomID, q.OwnerID)
+		} else {
+			m.app.changed(q.RoomID)
+		}
 	}
 	return err
 }

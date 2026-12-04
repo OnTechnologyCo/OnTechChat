@@ -264,6 +264,38 @@ body{letter-spacing:-.018em}
 .history-selected{overflow-wrap:anywhere}
 .history-status{font-size:13px;color:#475569}
 
+.avatar-wrap{position:relative;display:inline-flex;flex-shrink:0}
+.status-dot{position:absolute;right:-2px;bottom:-2px;width:13px;height:13px;border-radius:999px;border:2.5px solid #ffffff;background:#94a3b8;box-shadow:0 1px 3px rgba(15,23,42,.22)}
+.avatar-wrap.small .status-dot{width:11px;height:11px;border-width:2px;right:-1px;bottom:-1px}
+.avatar-wrap.large .status-dot{width:19px;height:19px;border-width:3px;right:1px;bottom:1px}
+.status-dot.online{background:#22c55e}
+.status-dot.away{background:#f59e0b}
+.status-dot.busy{background:#ef4444}
+.status-dot.working{background:#3b82f6;animation:statusPulse 1.4s ease-in-out infinite}
+.status-dot.offline{background:#94a3b8}
+@keyframes statusPulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.14);opacity:.78}}
+
+.presence-badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:650;padding:4px 10px;border-radius:999px;background:#f1f5f9;color:#475569;margin:4px 0 6px}
+.presence-badge.online{background:#dcfce7;color:#15803d}
+.presence-badge.away{background:#fef3c7;color:#b45309}
+.presence-badge.busy{background:#fee2e2;color:#b91c1c}
+.presence-badge.working{background:#dbeafe;color:#1d4ed8}
+.presence-badge-dot{width:8px;height:8px;border-radius:999px;background:currentColor;display:inline-block;flex-shrink:0}
+.presence-badge-dot.online{background:#22c55e}
+.presence-badge-dot.away{background:#f59e0b}
+.presence-badge-dot.busy{background:#ef4444}
+.presence-badge-dot.offline{background:#94a3b8}
+
+.presence-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.presence-option{display:flex;align-items:center;gap:7px;padding:9px 11px;border-radius:12px;border:1.5px solid #e2e8f0;background:#ffffff;color:#334155;font-size:12.5px;font-weight:600;cursor:pointer;text-align:left}
+.presence-option.selected{border-color:#2563eb;background:#eff6ff;color:#1d4ed8}
+
+.ai-friend-card{display:flex;align-items:center;gap:6px}
+.ai-friend-card .ai-friend-row{flex:1;min-width:0}
+.ai-profile-btn{flex-shrink:0;padding:7px 11px;border-radius:10px;border:1px solid #cbd5e1;background:#ffffff;color:#475569;font-size:11.5px;font-weight:650;cursor:pointer}
+.ai-profile-btn:hover{border-color:#4f46e5;color:#4f46e5;background:#eef2ff}
+.ai-self-avatar-box{margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0;display:flex;flex-direction:column;gap:8px}
+
 @media(max-width:760px){
   .workspace{display:block;height:100dvh;position:relative}
   .sidebar{width:100%;height:100%;border:0;display:flex}

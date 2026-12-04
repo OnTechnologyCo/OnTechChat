@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/base64"
 	"image"
+	"image/color"
+	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
 	"net/http"
@@ -26,8 +28,57 @@ func avatarColor(u User) string {
 	}
 	return "blue"
 }
+func presenceSetting(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "away":
+		return "away"
+	case "busy":
+		return "busy"
+	case "offline":
+		return "offline"
+	default:
+		return "auto"
+	}
+}
+func validPresenceInput(s string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "auto", "online":
+		return "auto", true
+	case "away":
+		return "away", true
+	case "busy":
+		return "busy", true
+	case "offline":
+		return "offline", true
+	default:
+		return "", false
+	}
+}
+func effectivePresence(u User, connected bool) string {
+	if u.Disabled {
+		return "offline"
+	}
+	switch presenceSetting(u.PresenceStatus) {
+	case "offline":
+		return "offline"
+	case "away":
+		return "away"
+	case "busy":
+		return "busy"
+	default:
+		if connected {
+			return "online"
+		}
+		return "offline"
+	}
+}
 func publicProfile(u User) map[string]any {
-	return map[string]any{"id": u.ID, "username": u.Username, "display_name": displayName(u), "status_message": u.StatusMessage, "role": u.Role, "avatar_color": avatarColor(u), "avatar_revision": u.AvatarRevision, "disabled": u.Disabled}
+	return map[string]any{"id": u.ID, "username": u.Username, "display_name": displayName(u), "status_message": u.StatusMessage, "presence_status": presenceSetting(u.PresenceStatus), "role": u.Role, "avatar_color": avatarColor(u), "avatar_revision": u.AvatarRevision, "disabled": u.Disabled}
+}
+func (a *App) profileWithPresence(u User) map[string]any {
+	p := publicProfile(u)
+	p["presence"] = effectivePresence(u, a.hub.isOnline(u.ID))
+	return p
 }
 func (a *App) directoryChanged() {
 	a.invalidateConversationHelp()
@@ -48,9 +99,13 @@ func (a *App) friends(w http.ResponseWriter, r *http.Request, u User) {
 			if v.Disabled {
 				continue
 			}
-			p := publicProfile(v)
+			p := a.profileWithPresence(v)
 			p["is_self"] = v.ID == u.ID
 			p["favorite"] = viewer.Favorites[v.ID]
+			if v.ID == u.ID {
+				p["ai_avatar_revision"] = v.AIAvatarRevision
+				p["ai_status_message"] = v.AIStatusMessage
+			}
 			out = append(out, p)
 		}
 		return nil
@@ -62,7 +117,10 @@ func (a *App) friends(w http.ResponseWriter, r *http.Request, u User) {
 	respond(w, 200, out)
 }
 func (a *App) getProfile(w http.ResponseWriter, r *http.Request, u User) {
-	respond(w, 200, publicProfile(u))
+	p := a.profileWithPresence(u)
+	p["ai_avatar_revision"] = u.AIAvatarRevision
+	p["ai_status_message"] = u.AIStatusMessage
+	respond(w, 200, p)
 }
 func validProfileText(s string, max int) bool {
 	if !utf8.ValidString(s) || utf8.RuneCountInString(s) > max {
@@ -97,12 +155,86 @@ func normalizedAvatar(s string) (string, error) {
 	}
 	return base64.StdEncoding.EncodeToString(buf.Bytes()), nil
 }
+func resizeAvatarFromBytes(raw []byte) (string, error) {
+	if len(raw) == 0 || len(raw) > 20<<20 {
+		return "", bad("프로필 이미지 크기가 올바르지 않습니다.")
+	}
+	cfg, format, e := image.DecodeConfig(bytes.NewReader(raw))
+	if e != nil || (format != "jpeg" && format != "png" && format != "gif") || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width)*int64(cfg.Height) > 40000000 {
+		return "", bad("지원하는 이미지(JPEG/PNG/GIF)가 아닙니다.")
+	}
+	src, _, e := image.Decode(bytes.NewReader(raw))
+	if e != nil {
+		return "", bad("이미지를 읽지 못했습니다.")
+	}
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	side := w
+	if h < side {
+		side = h
+	}
+	x0 := b.Min.X + (w-side)/2
+	y0 := b.Min.Y + (h-side)/2
+	const dstSize = 160
+	dst := image.NewRGBA(image.Rect(0, 0, dstSize, dstSize))
+	for dy := 0; dy < dstSize; dy++ {
+		sy0 := y0 + dy*side/dstSize
+		sy1 := y0 + (dy+1)*side/dstSize
+		if sy1 <= sy0 {
+			sy1 = sy0 + 1
+		}
+		if sy1 > y0+side {
+			sy1 = y0 + side
+		}
+		for dx := 0; dx < dstSize; dx++ {
+			sx0 := x0 + dx*side/dstSize
+			sx1 := x0 + (dx+1)*side/dstSize
+			if sx1 <= sx0 {
+				sx1 = sx0 + 1
+			}
+			if sx1 > x0+side {
+				sx1 = x0 + side
+			}
+			var rSum, gSum, bSum, count uint64
+			for sy := sy0; sy < sy1; sy++ {
+				for sx := sx0; sx < sx1; sx++ {
+					cr, cg, cb, ca := src.At(sx, sy).RGBA()
+					// Composite transparency over white background for clean JPEG avatar.
+					a := uint64(ca)
+					inv := 65535 - a
+					rSum += uint64(cr) + inv
+					gSum += uint64(cg) + inv
+					bSum += uint64(cb) + inv
+					count++
+				}
+			}
+			if count == 0 {
+				dst.SetRGBA(dx, dy, color.RGBA{255, 255, 255, 255})
+				continue
+			}
+			dst.SetRGBA(dx, dy, color.RGBA{
+				R: uint8((rSum / count) >> 8),
+				G: uint8((gSum / count) >> 8),
+				B: uint8((bSum / count) >> 8),
+				A: 255,
+			})
+		}
+	}
+	for _, quality := range []int{85, 72, 60} {
+		var buf bytes.Buffer
+		if e = jpeg.Encode(&buf, dst, &jpeg.Options{Quality: quality}); e == nil && buf.Len() <= 45<<10 {
+			return base64.StdEncoding.EncodeToString(buf.Bytes()), nil
+		}
+	}
+	return "", bad("프로필 이미지 크기를 줄이지 못했습니다.")
+}
 func (a *App) updateProfile(w http.ResponseWriter, r *http.Request, u User) {
 	var in struct {
-		DisplayName   string  `json:"display_name"`
-		StatusMessage string  `json:"status_message"`
-		AvatarColor   string  `json:"avatar_color"`
-		AvatarImage   *string `json:"avatar_image"`
+		DisplayName    string  `json:"display_name"`
+		StatusMessage  string  `json:"status_message"`
+		PresenceStatus *string `json:"presence_status"`
+		AvatarColor    string  `json:"avatar_color"`
+		AvatarImage    *string `json:"avatar_image"`
 	}
 	if e := decode(w, r, &in); e != nil {
 		fail(w, e)
@@ -117,6 +249,15 @@ func (a *App) updateProfile(w http.ResponseWriter, r *http.Request, u User) {
 	if avatarColor(User{AvatarColor: in.AvatarColor}) != in.AvatarColor {
 		fail(w, bad("잘못된 프로필 색상입니다."))
 		return
+	}
+	var nextPresence *string
+	if in.PresenceStatus != nil {
+		norm, ok := validPresenceInput(*in.PresenceStatus)
+		if !ok {
+			fail(w, bad("잘못된 접속 상태 값입니다."))
+			return
+		}
+		nextPresence = &norm
 	}
 	img := ""
 	if in.AvatarImage != nil && *in.AvatarImage != "" {
@@ -135,6 +276,9 @@ func (a *App) updateProfile(w http.ResponseWriter, r *http.Request, u User) {
 		}
 		v.DisplayName = in.DisplayName
 		v.StatusMessage = in.StatusMessage
+		if nextPresence != nil {
+			v.PresenceStatus = *nextPresence
+		}
 		v.AvatarColor = in.AvatarColor
 		if in.AvatarImage != nil {
 			v.AvatarImage = img
@@ -152,7 +296,7 @@ func (a *App) updateProfile(w http.ResponseWriter, r *http.Request, u User) {
 		return
 	}
 	a.directoryChanged()
-	respond(w, 200, publicProfile(result))
+	respond(w, 200, a.profileWithPresence(result))
 }
 func (a *App) avatar(w http.ResponseWriter, r *http.Request, u User) {
 	var data []byte
@@ -322,7 +466,7 @@ func (a *App) roomPreference(w http.ResponseWriter, r *http.Request, u User) {
 	a.hub.publish([]string{u.ID}, "")
 	respond(w, 200, map[string]bool{"ok": true})
 }
-func roomSummary(st *State, r Room, u User, m Message) map[string]any {
+func roomSummary(st *State, r Room, u User, m Message, hub *Hub) map[string]any {
 	title := r.Name
 	var peer any
 	if r.Kind == "direct" {
@@ -330,7 +474,9 @@ func roomSummary(st *State, r Room, u User, m Message) map[string]any {
 			if id != u.ID {
 				p := st.Users[id]
 				title = displayName(p)
-				peer = publicProfile(p)
+				pm := publicProfile(p)
+				pm["presence"] = effectivePresence(p, hub != nil && hub.isOnline(p.ID))
+				peer = pm
 			}
 		}
 	}

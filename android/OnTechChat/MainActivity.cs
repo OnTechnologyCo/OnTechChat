@@ -357,7 +357,7 @@ public sealed partial class MainActivity : Activity
     }
     internal async TTask LogoutAsync(bool reportFailure)
     {
-        measuringLocation?.Cancel(); pendingInstall=null; waitingInstallPermission=false; bool revoked = await PushCoordinator.LogoutAsync();
+        measuringLocation?.Cancel(); bool revoked = await PushCoordinator.LogoutAsync();
         CookieManager.Instance!.RemoveAllCookies(null); CookieManager.Instance.Flush(); WebStorage.Instance!.DeleteAllData();
         ShowLogin(reportFailure && !revoked ? "앱에서 로그아웃했습니다. 서버 연결 실패로 기기 해제는 확인하지 못했습니다. 서버 기기 관리에서도 확인하세요." : "로그아웃했습니다.");
     }
@@ -461,7 +461,7 @@ public sealed partial class MainActivity : Activity
         if (Web is not null && DateTime.UtcNow - pausedAt > TimeSpan.FromSeconds(60)) Web.Reload();
         ui?.RemoveCallbacks(CheckSession);ui?.PostDelayed(CheckSession, 1000); _ = PushCoordinator.RefreshAsync();
     }
-    protected override void OnPause() { measuringLocation?.Cancel(); ui?.RemoveCallbacks(NotificationTick); ui?.RemoveCallbacks(QueueAutomaticUpdateCheck); ui?.RemoveCallbacks(CheckSession); resumed = false; pausedAt = DateTime.UtcNow; Web?.OnPause(); Web?.PauseTimers(); base.OnPause(); }
+    protected override void OnPause() { measuringLocation?.Cancel(); ui?.RemoveCallbacks(NotificationTick); ui?.RemoveCallbacks(CheckSession); resumed = false; pausedAt = DateTime.UtcNow; Web?.OnPause(); Web?.PauseTimers(); base.OnPause(); }
     private async void CheckSession()
     {
         if (destroyed || startupFailed || !resumed || checking) return;
@@ -500,7 +500,7 @@ public sealed partial class MainActivity : Activity
     protected override void OnDestroy()
     {
         UnregisterBackNavigation();
-        measuringLocation?.Cancel(); pendingInstall=null; destroyed = true; resumed = false; Lifetime.Cancel(); FinishPicker(null);
+        measuringLocation?.Cancel(); destroyed = true; resumed = false; Lifetime.Cancel(); FinishPicker(null);
         ui.RemoveCallbacksAndMessages(null); ClearBody(); Lifetime.Dispose(); base.OnDestroy();
     }
     private sealed class Insets : Java.Lang.Object, View.IOnApplyWindowInsetsListener

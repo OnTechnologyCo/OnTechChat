@@ -60,22 +60,6 @@ async function showSettings(initialTab = 'general') {
  general.append(action('사용자 관리 · 추가', async () => { closeSettings(); await showAdmin(); }, 'secondary'));
  general.append(el('p', 'settings-session-note', '로그인 비밀번호 자체 변경은 「계정」 메뉴에서 합니다. 설정 저장에는 비밀번호를 다시 묻지 않습니다.'));
 
-
- const updatesPanel=section('updates','업데이트','GitHub 정식 릴리스에서 서버 설치 프로그램과 Android APK를 다운로드합니다.');
- const updatesStatus=el('p','settings-session-note','현재 서버 '+snapshot.version+' · 최신 릴리스를 확인하세요.'),updatesFiles=el('div','settings-controls');
- const updatesCheck=action('최신 릴리스 확인',async()=>{
-  updatesCheck.disabled=true;updatesStatus.textContent='GitHub 릴리스 확인 중…';updatesFiles.replaceChildren();
-  try{
-   const info=await api('/app-updates/github'),release=info.release;
-   if(!modal.isConnected)return;
-   updatesStatus.textContent='현재 서버 '+info.current_server+' · GitHub '+release.tag+(info.server_update_available?' · 서버 업데이트가 있습니다.':' · 현재 서버가 같거나 더 최신입니다.');
-   const addDownload=(asset,label)=>{if(!asset)return;const link=el('a','secondary',label+' · '+asset.version);link.href=asset.url;link.target='_blank';link.rel='noopener noreferrer';link.download=asset.name;updatesFiles.append(link);};
-   addDownload(release.server,'PC 설치 프로그램 다운로드');addDownload(release.android,'Android APK 다운로드');
-  }catch(e){updatesStatus.textContent=e.message||'GitHub 릴리스를 확인하지 못했습니다.';}
-  finally{updatesCheck.disabled=false;}
- },'primary');
- updatesCheck.id='github-update-check';updatesPanel.append(updatesStatus,updatesCheck,updatesFiles,el('p','subtle','서버를 설치한 PC에서 설치 프로그램을 실행하세요. 모바일 앱의 업데이트 확인은 GitHub APK를 다운로드하고 검증한 뒤 Android 설치 화면을 엽니다.'));
-
  const aiState=s.ai||{}, aiPanel=section('ai','AI 대화','사용할 AI를 켜고 기본 모델만 고르면 됩니다.');
  const aiTop=el('div','settings-ai-top');aiPanel.append(aiTop);
  check(aiTop,'ai-enabled','AI 대화 사용',aiState.enabled);

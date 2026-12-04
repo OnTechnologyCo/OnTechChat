@@ -46,7 +46,7 @@ func (a *App) rooms(w http.ResponseWriter, r *http.Request, u User) {
 			if room.HiddenFor[u.ID] {
 				continue
 			}
-			v := roomSummary(st, room, viewer, latest[room.ID])
+			v := roomSummary(st, room, viewer, latest[room.ID], a.hub)
 			v["unread"] = unread[room.ID]
 			out = append(out, v)
 		}
@@ -517,12 +517,19 @@ func (a *App) events(w http.ResponseWriter, r *http.Request, u User) {
 		fail(w, apiError{500, "스트리밍을 사용할 수 없습니다."})
 		return
 	}
-	ch, unsub, ok := a.hub.subscribe(u.ID)
+	ch, unsub, becameOnline, ok := a.hub.subscribeWithPresence(u.ID)
 	if !ok {
 		fail(w, apiError{429, "연결 수가 너무 많습니다."})
 		return
 	}
-	defer unsub()
+	if becameOnline {
+		a.directoryChanged()
+	}
+	defer func() {
+		if unsub() {
+			a.directoryChanged()
+		}
+	}()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.Header().Set("Cache-Control", "no-store")
