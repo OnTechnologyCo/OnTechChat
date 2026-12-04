@@ -433,8 +433,17 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/devices/{id}", auth(a.removeDevice))
 	web, _ := fs.Sub(webFiles, "web")
 	fileServer := http.FileServer(http.FS(web))
+	mux.Handle("GET /privacy", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := fs.ReadFile(web, "privacy.html")
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(data)
+	}))
 	mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" && r.URL.Path != "/app.js" && r.URL.Path != "/style.css" && r.URL.Path != "/location-history.js" && r.URL.Path != "/location-map.js" && r.URL.Path != "/location-naver.js" && r.URL.Path != "/conversation-auto.js" && r.URL.Path != "/navigation.js" && r.URL.Path != "/composer.js" && r.URL.Path != "/composer.css" && r.URL.Path != "/vendor/leaflet.js" && r.URL.Path != "/vendor/leaflet.css" && r.URL.Path != "/vendor/maplibre-gl-csp.js" && r.URL.Path != "/vendor/maplibre-gl-csp-worker.js" && r.URL.Path != "/vendor/maplibre-gl.css" && r.URL.Path != "/vendor/openfreemap-liberty-ko.json" && r.URL.Path != "/vendor/openfreemap-sprite.json" && r.URL.Path != "/vendor/openfreemap-sprite.png" && r.URL.Path != "/vendor/openfreemap-sprite@2x.json" && r.URL.Path != "/vendor/openfreemap-sprite@2x.png" && r.URL.Path != "/conversation-help.js" && r.URL.Path != "/settings.js" && r.URL.Path != "/messenger.js" && r.URL.Path != "/messenger.css" {
+		if r.URL.Path != "/" && r.URL.Path != "/favicon.svg" && r.URL.Path != "/app.js" && r.URL.Path != "/style.css" && r.URL.Path != "/location-history.js" && r.URL.Path != "/location-map.js" && r.URL.Path != "/location-naver.js" && r.URL.Path != "/conversation-auto.js" && r.URL.Path != "/navigation.js" && r.URL.Path != "/composer.js" && r.URL.Path != "/composer.css" && r.URL.Path != "/vendor/leaflet.js" && r.URL.Path != "/vendor/leaflet.css" && r.URL.Path != "/vendor/maplibre-gl-csp.js" && r.URL.Path != "/vendor/maplibre-gl-csp-worker.js" && r.URL.Path != "/vendor/maplibre-gl.css" && r.URL.Path != "/vendor/openfreemap-liberty-ko.json" && r.URL.Path != "/vendor/openfreemap-sprite.json" && r.URL.Path != "/vendor/openfreemap-sprite.png" && r.URL.Path != "/vendor/openfreemap-sprite@2x.json" && r.URL.Path != "/vendor/openfreemap-sprite@2x.png" && r.URL.Path != "/conversation-help.js" && r.URL.Path != "/settings.js" && r.URL.Path != "/messenger.js" && r.URL.Path != "/messenger.css" {
 			http.NotFound(w, r)
 			return
 		}

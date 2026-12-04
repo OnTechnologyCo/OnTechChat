@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>온테크 채팅 개인정보처리방침 · Privacy Policy</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css?v=1.15.38">
+</head>
+<body class="privacy-page">
+  <main class="login-card" style="width:min(760px,94vw);margin:32px auto">
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
+      <img src="/favicon.svg" alt="OnTech Chat" style="width:42px;height:42px;border-radius:11px">
+      <div>
+        <p class="eyebrow" style="margin:0">PRIVACY POLICY</p>
+        <h1 style="font-size:22px;margin:2px 0 0">온테크 채팅 개인정보처리방침</h1>
+      </div>
+    </div>
+    <p class="subtle">시행일: 2026년 12월 4일 · 패키지명: <code>com.ontechdev.chat</code></p>
+    <h3>1. 수집하는 정보 및 이용 목적</h3>
+    <p>온테크 채팅(OnTech Chat)은 사용자가 직접 지정한 자체 운영 서버(Self-hosted Server)에 연결되는 프라이빗 메신저입니다. 광고·마케팅·제3자 추적 목적으로 개인정보를 수집하거나 판매하지 않습니다.</p>
+    <ul>
+      <li><b>계정 및 채팅 데이터</b>: 로그인 아이디, 프로필(이름·사진·상태메시지), 1:1/그룹/AI 대화 내용 및 첨부파일을 사용자가 연결한 자체 서버에 저장합니다.</li>
+      <li><b>알림 토큰(FCM)</b>: 새 메시지 및 위치 요청 푸시 알림 전달을 위해 Firebase Cloud Messaging 기기 토큰을 등록합니다.</li>
+      <li><b>위치 데이터(선택 기능 · 백그라운드 포함)</b>: 사용자가 앱 내에서 <b>내 위치 조회 허용</b>을 명시적으로 켠 경우에만 1분 간격으로 GPS 좌표를 수집합니다. 앱이 닫혀 있거나 사용 중이 아닐 때도 포그라운드 서비스로 이동 경로를 기록하고 허용한 친구에게 공유하며, 수집된 위치 기록은 <b>최대 48시간</b> 후 서버와 기기에서 자동 삭제됩니다.</li>
+    </ul>
+    <h3>2. 보관 기간 및 삭제 방법</h3>
+    <ul>
+      <li><b>위치 기록 삭제</b>: 앱 메뉴 → <i>GPS 이동 기록</i> → <i>내 모든 이동 기록 삭제</i>에서 즉시 모든 기기의 기록을 삭제하고 공유를 중지할 수 있습니다.</li>
+      <li><b>대화 삭제 및 로그아웃</b>: 앱 내에서 본인 대화 기록 삭제 및 로그아웃·기기 해제가 가능합니다.</li>
+      <li><b>계정 삭제 요청</b>: 자체 서버 관리자에게 계정 삭제를 요청하면 서버의 계정·세션·기기 및 관련 데이터가 영구 삭제됩니다.</li>
+    </ul>
+    <h3>3. 보안 및 암호화</h3>
+    <p>모든 통신은 HTTPS(TLS)로 암호화되며, 앱 내 로그인 세션과 미전송 위치 큐는 Android Keystore AES-GCM으로 암호화해 보관합니다.</p>
+    <hr style="border:0;border-top:1px solid #e2e8f0;margin:20px 0">
+    <h3>Privacy Policy (English Summary)</h3>
+    <p>OnTech Chat (<code>com.ontechdev.chat</code>) is a self-hosted private messenger connecting exclusively to the HTTPS server specified by the user. We do not collect, sell, or share personal data for advertising or analytics.</p>
+    <ul>
+      <li><b>Optional Location Data (Including Background)</b>: Only when explicitly enabled by the user, OnTech Chat collects location data even when the app is closed or not in use via an Android foreground location service to record 1-minute movement tracks and share them with authorized friends. Location history is automatically purged after 48 hours and can be stopped or deleted at any time in the app.</li>
+      <li><b>Data Deletion</b>: Users can delete location history, clear chats, sign out, or contact their server administrator for full account deletion.</li>
+    </ul>
+  </main>
+</body>
+</html>

@@ -67,6 +67,8 @@ func (x *defaultAIExecutor) Execute(ctx context.Context, p AIProviderConfig, m A
 		return x.executeClaude(ctx, p, m, effort, messages)
 	case "codex_cli":
 		return x.executeCodex(ctx, p, m, effort, messages)
+	case "antigravity_cli":
+		return x.executeAntigravity(ctx, p, m, effort, messages)
 	default:
 		return AIExecutionResult{}, AIExecutionError{Code: "AI_PROVIDER_UNAVAILABLE", Public: "AI 연결을 사용할 수 없습니다."}
 	}
@@ -528,6 +530,24 @@ func windowsCLIExecutableCandidates(providerType string) []string {
 				filepath.Join(profile, "scoop", "shims", "claude.exe"),
 				filepath.Join(profile, "scoop", "shims", "claude.cmd"),
 			)
+		case "antigravity_cli":
+			candidates = append(candidates,
+				filepath.Join(local, "agy", "bin", "agy.exe"),
+				filepath.Join(local, "agy", "agy.exe"),
+				filepath.Join(local, "Programs", "Antigravity", "bin", "agy.exe"),
+				filepath.Join(local, "Programs", "Antigravity", "agy.exe"),
+				filepath.Join(local, "Microsoft", "WinGet", "Links", "agy.exe"),
+				filepath.Join(local, "Microsoft", "WinGet", "Links", "agy.cmd"),
+				filepath.Join(local, "Microsoft", "WindowsApps", "agy.exe"),
+				filepath.Join(local, "pnpm", "agy.exe"),
+				filepath.Join(local, "pnpm", "agy.cmd"),
+				filepath.Join(roaming, "npm", "agy.exe"),
+				filepath.Join(roaming, "npm", "agy.cmd"),
+				filepath.Join(profile, "scoop", "shims", "agy.exe"),
+				filepath.Join(profile, "scoop", "shims", "agy.cmd"),
+				filepath.Join(profile, ".local", "bin", "agy.exe"),
+				filepath.Join(profile, ".agy", "bin", "agy.exe"),
+			)
 		}
 	}
 	addProfile(os.Getenv("USERPROFILE"))
@@ -557,6 +577,18 @@ func windowsCLIExecutableCandidates(providerType string) []string {
 					candidates = append(candidates, matches...)
 				}
 			}
+		} else if providerType == "antigravity_cli" {
+			candidates = append(candidates,
+				filepath.Join(local, "agy", "bin", "agy.exe"),
+				filepath.Join(local, "agy", "agy.exe"),
+				filepath.Join(local, "Programs", "Antigravity", "bin", "agy.exe"),
+				filepath.Join(local, "Programs", "Antigravity", "agy.exe"),
+				filepath.Join(local, "Microsoft", "WinGet", "Links", "agy.exe"),
+				filepath.Join(local, "Microsoft", "WinGet", "Links", "agy.cmd"),
+				filepath.Join(local, "Microsoft", "WindowsApps", "agy.exe"),
+				filepath.Join(local, "pnpm", "agy.exe"),
+				filepath.Join(local, "pnpm", "agy.cmd"),
+			)
 		}
 	}
 	if roaming := os.Getenv("APPDATA"); roaming != "" {
@@ -565,6 +597,8 @@ func windowsCLIExecutableCandidates(providerType string) []string {
 			candidates = append(candidates, filepath.Join(roaming, "npm", "codex.exe"), filepath.Join(roaming, "npm", "codex.cmd"))
 		case "claude_cli":
 			candidates = append(candidates, filepath.Join(roaming, "npm", "claude.exe"), filepath.Join(roaming, "npm", "claude.cmd"))
+		case "antigravity_cli":
+			candidates = append(candidates, filepath.Join(roaming, "npm", "agy.exe"), filepath.Join(roaming, "npm", "agy.cmd"))
 		}
 	}
 	for _, pf := range []string{os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)")} {
@@ -577,6 +611,12 @@ func windowsCLIExecutableCandidates(providerType string) []string {
 				filepath.Join(pf, "OpenAI", "Codex", "bin", "codex.exe"),
 				filepath.Join(pf, "OpenAI", "Codex", "codex.exe"),
 			)
+		case "antigravity_cli":
+			candidates = append(candidates,
+				filepath.Join(pf, "Antigravity", "bin", "agy.exe"),
+				filepath.Join(pf, "Antigravity", "agy.exe"),
+				filepath.Join(pf, "Google", "Antigravity", "bin", "agy.exe"),
+			)
 		}
 	}
 	if chocolatey := os.Getenv("ChocolateyInstall"); chocolatey != "" {
@@ -585,6 +625,8 @@ func windowsCLIExecutableCandidates(providerType string) []string {
 			candidates = append(candidates, filepath.Join(chocolatey, "bin", "codex.exe"), filepath.Join(chocolatey, "bin", "codex.cmd"))
 		case "claude_cli":
 			candidates = append(candidates, filepath.Join(chocolatey, "bin", "claude.exe"), filepath.Join(chocolatey, "bin", "claude.cmd"))
+		case "antigravity_cli":
+			candidates = append(candidates, filepath.Join(chocolatey, "bin", "agy.exe"), filepath.Join(chocolatey, "bin", "agy.cmd"))
 		}
 	}
 	systemDrive := strings.TrimSpace(os.Getenv("SystemDrive"))
@@ -624,6 +666,13 @@ func windowsCLIExecutableCandidates(providerType string) []string {
 				filepath.Join(dir, "claude.cmd"),
 				filepath.Join(dir, "node_modules", ".bin", "claude.exe"),
 				filepath.Join(dir, "node_modules", ".bin", "claude.cmd"),
+			)
+		case "antigravity_cli":
+			userCandidates = append(userCandidates,
+				filepath.Join(dir, "agy.exe"),
+				filepath.Join(dir, "agy.cmd"),
+				filepath.Join(dir, "node_modules", ".bin", "agy.exe"),
+				filepath.Join(dir, "node_modules", ".bin", "agy.cmd"),
 			)
 		}
 	}
@@ -669,7 +718,7 @@ func aiProviderConfigurationState(p AIProviderConfig) (bool, string) {
 			return false, "credential_missing"
 		}
 		return true, "configured"
-	case "claude_cli":
+	case "claude_cli", "antigravity_cli":
 		if ok, reason := aiCLIExecutableState(p); !ok {
 			return false, reason
 		}
@@ -699,7 +748,7 @@ func aiProviderRuntimeState(p AIProviderConfig) (bool, string) {
 			return false, "credential_missing"
 		}
 		return true, "ready"
-	case "claude_cli":
+	case "claude_cli", "antigravity_cli":
 		if ok, reason := aiCLIExecutableState(p); !ok {
 			return false, reason
 		}

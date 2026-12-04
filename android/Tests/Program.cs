@@ -337,6 +337,27 @@ using (var canceledVerification = new CancellationTokenSource())
     catch (OperationCanceledException) { Check("stored cookie cannot bypass activity cancellation", () => {}); }
 }
 
+Check("GPS history only disables on genuine server revocation, not proxy or transient errors", () => {
+    if (!LocationHistoryPolicy.ShouldDisableOnApiError(HttpStatusCode.Unauthorized, "SESSION_INVALID")) throw new Exception("session invalid");
+    if (!LocationHistoryPolicy.ShouldDisableOnApiError(HttpStatusCode.Forbidden, "")) throw new Exception("server forbidden");
+    if (!LocationHistoryPolicy.ShouldDisableOnApiError(HttpStatusCode.NotFound, "")) throw new Exception("server not found");
+    if (!LocationHistoryPolicy.ShouldDisableOnApiError(HttpStatusCode.Conflict, "")) throw new Exception("server conflict");
+    foreach (var transient in new (HttpStatusCode Status, string Code)[] {
+        (HttpStatusCode.Unauthorized, ""),
+        (HttpStatusCode.Unauthorized, "HTTP_401"),
+        (HttpStatusCode.Forbidden, "HTTP_403"),
+        (HttpStatusCode.Forbidden, "HOST_NOT_ALLOWED"),
+        (HttpStatusCode.Forbidden, "ORIGIN_NOT_ALLOWED"),
+        (HttpStatusCode.NotFound, "HTTP_404"),
+        (HttpStatusCode.NotFound, "NON_JSON_RESPONSE"),
+        (HttpStatusCode.TooManyRequests, ""),
+        (HttpStatusCode.BadGateway, "HTTP_502"),
+        (HttpStatusCode.ServiceUnavailable, "HTTP_503")
+    })
+        if (LocationHistoryPolicy.ShouldDisableOnApiError(transient.Status, transient.Code))
+            throw new Exception($"transient error disabled GPS: {transient.Status}/{transient.Code}");
+});
+
 await GitHubUpdateTests.Run(Check);
 Console.WriteLine($"TOTAL PASSED: {passed}");
 sealed class FakeHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler

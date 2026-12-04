@@ -394,7 +394,7 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 		var okp, okm bool
 		provider, okp = findAIProvider(m.app.cfg.AI, current.ProviderID)
 		model, okm = findAIModel(m.app.cfg.AI, current.ModelID)
-		if !okp || !okm || model.Model != current.Model || (provider.Type != "claude_cli" && provider.Type != "codex_cli") {
+		if !okp || !okm || model.Model != current.Model || !isAutomaticAgentProvider(provider.Type) {
 			return AIExecutionError{Code: "AGENT_CONFIGURATION_CHANGED", Public: "에이전트 AI 설정이 변경되었습니다."}
 		}
 		return nil
@@ -1020,7 +1020,7 @@ func (a *App) enqueueAutomaticAgentJob(room Room, u User, text, clientID string)
 	if err != nil {
 		return message, q, false, err
 	}
-	if provider.Type != "claude_cli" && provider.Type != "codex_cli" {
+	if !isAutomaticAgentProvider(provider.Type) {
 		return message, q, false, AIExecutionError{Code: "AGENT_PROVIDER_UNSUPPORTED", Public: "선택한 모델은 자동 작업 Agent를 지원하지 않습니다."}
 	}
 	if !a.limiter.allow("ai:"+u.ID, a.cfg.AI.PerUserPerMinute, time.Minute) {
@@ -1183,8 +1183,8 @@ func (a *App) createAgentJob(w http.ResponseWriter, r *http.Request, u User) {
 		fail(w, err)
 		return
 	}
-	if provider.Type != "claude_cli" && provider.Type != "codex_cli" {
-		fail(w, apiError{503, "자동 작업은 Claude 또는 Codex CLI 모델을 선택하세요."})
+	if !isAutomaticAgentProvider(provider.Type) {
+		fail(w, apiError{503, "자동 작업은 Antigravity, Codex 또는 Claude Code CLI 모델을 선택하세요."})
 		return
 	}
 	q := AgentJob{

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <!-- Google Play 정책 준수: REQUEST_INSTALL_PACKAGES 권한을 포함하지 않습니다. -->
+  <application android:enableOnBackInvokedCallback="true" android:allowBackup="false" android:fullBackupContent="false"
+    android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/network_security_config"
+    android:theme="@style/AppTheme" android:label="@string/app_name"
+    android:icon="@drawable/app_icon" android:roundIcon="@drawable/app_icon" android:supportsRtl="true">
+    <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="ontech_messages" />
+    <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_notification" />
+    <meta-data android:name="firebase_analytics_collection_enabled" android:value="false" />
+    <!-- Firebase 초기화 오류를 Application에서 처리하여 채팅 시작을 유지합니다. -->
+    <provider android:name="com.google.firebase.provider.FirebaseInitProvider" tools:node="remove" />
+  </application>
+  <queries><intent><action android:name="android.intent.action.VIEW" /><data android:mimeType="*/*" /></intent></queries>
+</manifest>

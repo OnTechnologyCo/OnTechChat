@@ -90,9 +90,10 @@ func defaultAIConfig() AIConfig {
 		PerUserPerMinute:      12,
 		ContextMaxBytes:       128 << 10,
 		Providers: []AIProviderConfig{
-			{ID: "openai", Name: "OpenAI 호환 API", Type: "openai_compatible", TimeoutSeconds: 120, Concurrency: 2, BaseURL: "https://api.openai.com/v1"},
-			{ID: "claude-cli", Name: "Claude Code CLI", Type: "claude_cli", TimeoutSeconds: 180, Concurrency: 1, Executable: "claude"},
+			{ID: "antigravity-cli", Name: "Antigravity CLI", Type: "antigravity_cli", TimeoutSeconds: 180, Concurrency: 1, Executable: "agy"},
 			{ID: "codex-cli", Name: "Codex CLI", Type: "codex_cli", TimeoutSeconds: 180, Concurrency: 1, Executable: "codex"},
+			{ID: "claude-cli", Name: "Claude Code CLI", Type: "claude_cli", TimeoutSeconds: 180, Concurrency: 1, Executable: "claude"},
+			{ID: "openai", Name: "OpenAI API", Type: "openai_compatible", TimeoutSeconds: 120, Concurrency: 2, BaseURL: "https://api.openai.com/v1"},
 		},
 	}
 }
@@ -217,7 +218,7 @@ func validateAIConfig(ai AIConfig) error {
 			if p.Enabled && p.APIKeyEncrypted == "" && p.apiKey == "" {
 				return errors.New("enabled AI HTTP provider requires API key")
 			}
-		case "claude_cli", "codex_cli":
+		case "claude_cli", "codex_cli", "antigravity_cli":
 			if strings.TrimSpace(p.Executable) == "" || strings.ContainsAny(p.Executable, "\r\n\x00") {
 				return errors.New("AI CLI provider requires executable")
 			}

@@ -111,8 +111,26 @@ func (p *claudeAgentPlanner) Next(ctx context.Context, provider AIProviderConfig
 		}
 		return decodeAgentTurn([]byte(text))
 	}
+	if provider.Type == "antigravity_cli" {
+		prompt, err := agentPlannerPrompt(in)
+		if err != nil {
+			return turn, err
+		}
+		text, structured, _, err := runAntigravity(ctx, p.runner, provider, model.Model, effort, prompt, agentPlannerSchema)
+		if err != nil {
+			return turn, err
+		}
+		raw := structured
+		if len(raw) == 0 || string(raw) == "null" {
+			if strings.TrimSpace(text) == "" {
+				return turn, AIExecutionError{Code: "AGENT_PLANNER_EMPTY", Public: "AI가 빈 작업 계획을 반환했습니다."}
+			}
+			raw = []byte(strings.TrimSpace(text))
+		}
+		return decodeAgentTurn(raw)
+	}
 	if provider.Type != "claude_cli" {
-		return turn, AIExecutionError{Code: "AGENT_PROVIDER_UNSUPPORTED", Public: "현재 에이전트 작업은 검증된 Claude CLI 연결만 지원합니다."}
+		return turn, AIExecutionError{Code: "AGENT_PROVIDER_UNSUPPORTED", Public: "현재 에이전트 작업은 Antigravity, Codex 또는 Claude Code CLI 연결만 지원합니다."}
 	}
 	prompt, err := agentPlannerPrompt(in)
 	if err != nil {

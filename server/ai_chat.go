@@ -325,7 +325,7 @@ func (a *App) sendAIMessage(w http.ResponseWriter, r *http.Request, u User, text
 		fail(w, runtimeErr)
 		return
 	}
-	if provider.Type == "claude_cli" || provider.Type == "codex_cli" {
+	if isAutomaticAgentProvider(provider.Type) {
 		a.sendAutomaticAgentMessage(w, r, u, room, text, clientID)
 		return
 	}
@@ -688,7 +688,7 @@ func (a *App) testAISettings(w http.ResponseWriter, r *http.Request, u User) {
 		return
 	}
 	resolvedExecutable := ""
-	if provider.Type == "claude_cli" || provider.Type == "codex_cli" {
+	if isAutomaticAgentProvider(provider.Type) {
 		if found, ok := resolveAIConfigurationExecutable(provider); ok {
 			resolvedExecutable = found
 		}

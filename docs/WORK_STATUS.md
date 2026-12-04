@@ -1,3 +1,68 @@
+# 완료 — 2026-12-05 AI 설정 화면 간소화 및 4종 AI 연결(Antigravity · Codex · Claude Code · OpenAI API) 지원 (v1.15.38)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.38` / Android `1.8.13` (`versionCode 193`, 변경 없음).
+- **백엔드 Antigravity CLI(`antigravity_cli`) 지원 추가**:
+  - `server/ai_antigravity.go` 신규 추가: `agy` CLI를 `--disable-slash-commands --sandbox --input-format stream-json --output-format stream-json --model <id> [--effort <level>] [--json-schema <path>]`로 실행하고 NDJSON 스트림(`init.model`, `result.status/response/structured_output/error`) 파싱 및 오류 분류(`AI_CLI_AUTH_REQUIRED`, `AI_CLI_MODEL_REJECTED`, `AI_CLI_VERSION_UNSUPPORTED`, `AI_TIMEOUT`) 구현.
+  - `server/ai_config.go`, `server/ai_cli_diagnostics.go`, `server/ai_provider.go`: 기본 제공자에 `antigravity-cli`(Antigravity CLI, `agy`) 추가, 개인 경로 하드코딩 없이 `%LOCALAPPDATA%\agy\bin\agy.exe`·Registry ProfileList·WinGet·npm·pnpm·Scoop·Program Files·Chocolatey 표준 위치 자동 탐색.
+  - `server/ai_chat.go`, `server/agent_jobs.go`, `server/agent_planner.go`, `server/ai_media.go`, `server/host_programs.go`: 일반 AI 대화·자동 작업 Agent 계획(`--json-schema`)·연결 테스트·이미지 미지원 안내(`AI_IMAGE_PROVIDER_UNSUPPORTED`)까지 연결.
+- **AI 설정 화면 단순화 (`server/web/settings.js`, `server/web/style.css`)**:
+  - 상단 1줄 요약 바(`AI 대화 사용` 토글 + `기본 모델` 선택) + 4개 연결 카드(**Antigravity · Codex · Claude Code · OpenAI API**) 구성.
+  - 기존 서버 설정에 `antigravity-cli`나 `openai`가 빠져 있어도 4개 연결이 자동으로 표시되어 체크 한 번으로 활성화 가능.
+  - 꺼진 연결은 1줄 헤더로 자동 접힘, 켠 연결만 모델·추론 강도(및 OpenAI API 키) 표시, CLI 실행 경로·OpenAI API 주소·키 삭제는 `고급 설정` 안에 접어서 보관.
+  - `AGENTS.md` 규칙 준수: Agent 작업공간·동시성·할당량·프로젝트/권한 UI 미노출 유지, AI 대화방 상단 모델 선택 UI 미추가 유지.
+- **검증 및 배포 파일**:
+  - 신규 단위 테스트(`server/ai_antigravity_test.go`) 4건 포함 `build.ps1 -Target Server -Validation Core` 전체 통과 (서버 Core `190.044s`, 설치기 HTTPS `0.367s`, payload 30개, Inno Setup `1.15.38` 검증).
+  - `node --check server/web/settings.js` 통과.
+  - `output/OnTechChat-Server-Setup-v1.15.38-x64.exe`: `34398648` bytes / SHA256 `5e63fd42634a9c73f48ea097da8f5f9405a5fa177421dd8d03cd836e9e9d1793` (Android `1.8.13` APK 내장 유지).
+  - 운영 서버 설치 및 타 PC 실환경 Antigravity/OpenAI 실제 호출 확인은 별도 수행 필요.
+
+# 완료 — 2026-12-04 메뉴·설정 통합, 하단 AI 대화 탭, 친구·채팅 AI 제거 (v1.8.13 / v1.15.37)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.37` / Android `1.8.13` (`versionCode 193`).
+- **UI/내비게이션 변경**:
+  - Android 상단 `메뉴 · 설정` 버튼과 웹 설정 패널(`#preferences-panel`) 통합(`ontechToggleMenu()` + `ontechchat://` 네이티브 앱 관리·진단 메뉴 통합, 오프라인/로그인 화면에서는 기존 네이티브 메뉴 fallback 유지).
+  - 하단 `설정` 탭 제거 → 하단 `AI 대화` 탭(`#ai-tab-button`, `#ai-panel`) 추가. 서버에서 AI 기능이 비활성화되어 있으면 하단 `AI 대화` 탭 버튼을 `disabled` 상태로 비활성화.
+  - `친구` 탭에서 `AI 친구(온테크 AI)` 제거, `채팅` 탭에서 `AI 대화방` 및 `AI 대화 시작` 버튼 제거(AI 대화는 하단 `AI 대화` 탭 전용).
+- **Google Play Console 내부 테스트 출시 완료**:
+  - `OnTechChat-v1.8.13-play.aab` (`193 / 1.8.13`) 업로드 및 내부 테스트 활성화(`najhna@gmail.com`): `https://play.google.com/apps/internaltest/4699958691080695265`.
+  - 콘텐츠 등급(IARC: 북미/브라질/독일 전체이용가, 한국 12세 이상), 타겟층(13~15세/16~17세/만 18세 이상), 개인정보처리방침(`https://chat.ontechdev.com/privacy`), 광고 없음, 로그인 세부정보 저장 완료.
+- **검증 및 배포 파일**:
+  - `build.ps1 -Target PlayStore` 및 `build.ps1 -Target All -Validation Core` 모두 통과 (Android 핵심 `212` + 알림 `22`, 서버 Core 전체 통과 222.247초, 설치기 HTTPS 테스트 통과, Inno Setup `1.15.37` payload 30개 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.37-x64.exe`: `34391392` bytes / SHA256 `a2707d9375c65cd404abc5a2085bb471ad365f0fde3e102a510cf1e948e4e50d`.
+  - `output/OnTechChat-v1.8.13-arm64.apk`: `28503644` bytes / SHA256 `e8581b7dda022d3adc680c1b23b2b37dc8a7f0e480feb902f98deb11f44365fa`.
+  - `output/OnTechChat-v1.8.13-play.aab`: `28325156` bytes / SHA256 `32c3c105b03bc8d536d7c7a6a26e4e1e956e0eda60825c77ced7b5271013acd2`.
+  - `output/android-update.json`: `526` bytes / SHA256 `80ef18abcfb6d431f6326a8f4fefea6bae002d8a1db470d851643f2e6dad1412`.
+  - 공식 `scripts/share.py` 임시 공유 HTTP 200 / `Content-Disposition: OnTechChat-Server-Setup-v1.15.37-x64.exe` / `34391392` bytes 확인: `https://wyoming-psi-motivated-mostly.trycloudflare.com/server` (최신 상태 `.build/download.json`).
+  - 운영 서버 설치 및 실기기 UI 확인은 별도 수행 필요.
+
+# 완료 — 2026-12-04 GPS 지속 유지 · 새 아이콘 · UI 개선 · Google Play 내부 테스트 출시 (v1.8.12 / v1.15.36)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.36` / Android `1.8.12` (`versionCode 192`).
+- **Google Play 내부 테스트 출시 완료 (`억만이` 개발자 계정 `6798835184592312058`, 앱 ID `4975712958164943861`)**:
+  - 내부 테스트 설치 링크 (`najhna@gmail.com` 테스터 등록·활성): `https://play.google.com/apps/internaltest/4699958691080695265`
+  - 패키지명: `com.ontechdev.chat`, 버전: `192 (1.8.12)`, 타겟 SDK: `36`, ABI: `arm64-v8a`
+  - Play Store 전용 빌드(`build.ps1 -Target PlayStore`): `REQUEST_INSTALL_PACKAGES` 권한 제거(`AndroidManifest.PlayStore.xml`), Play Store 링크 전환(`PLAY_STORE`), 백그라운드 위치 명시적 사전 고지(Prominent Disclosure), 공개 개인정보처리방침(`GET /privacy`), 4096비트 RSA 업로드 키스토어(`.build/play-keys/ontechchat-upload.jks`, Git 제외) 서명 검증 완료.
+  - 스토어 등록용 그래픽 및 안내: `docs/play-store/icon-512.png`, `docs/play-store/feature-graphic-1024x500.png`, `docs/play-store/testers.csv`, `docs/PLAY-STORE-GUIDE.md`.
+- **GPS 백그라운드 지속 유지 수정**:
+  - `LocationHistoryService`: `StartCommandResult.Sticky`, `StartForeground(..., ForegroundService.TypeLocation)`, `OnTaskRemoved` + `AlarmManager.SetAndAllowWhileIdle` Doze 깨우기 + 측정/동기화 `PartialWakeLock`, `RecordLoop` 예외 격리, 시작 실패 시 `HistoryEnabled = false` 덮어쓰기 제거.
+  - `LocationHistoryBootReceiver`: `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` / 깨우기 알람 수신 시 자동 재개.
+  - `LocationHistoryPolicy.ShouldDisableOnApiError`: 프록시/임시 `401/403/404`로 GPS를 끄지 않고 `SESSION_INVALID` 또는 실제 서버 해제 시에만 중단(서버 해제 반응 시 `LocationSharingRevocationPending` 미설정).
+  - `LocationHistorySettings`: 백그라운드 위치(`항상 허용`) 및 배터리 제한 해제 상태 칩/설정 바로가기, `ResumeHistoryAsync` 직렬화.
+  - 서버 `push.go` / `location_monitoring.go` / `location_history.go`: FCM `UNREGISTERED` 시 기기 레코드 전체 삭제 대신 토큰만 비워 `LocationSharing`/`LocationHistory` 설정 보존.
+- **새 브랜드 아이콘 및 UI 개선**:
+  - 그룹 채팅(이중 말풍선) + 위치 공유(GPS 핀) + AI 대화(스파클) 테마로 Android 적응형 아이콘(`app_icon.xml`, `app_icon_background.xml`, `app_icon_foreground.xml`, `ic_notification.xml`), 웹 `favicon.svg`, Windows 다중 해상도 `.ico`(`tray/icons/*.ico`) 전면 교체.
+  - 웹 UI(`index.html`, `style.css`, `messenger.css`, `composer.css`) 및 Android 네이티브 UI(`MainActivity.cs`, `LocationHistorySettings.cs`, `styles.xml`) 현대화.
+- **검증 및 배포 파일**:
+  - Android 핵심 `212` 통과 + 알림 `22` 통과 (프록시/임시 오류 GPS 보호 회귀 포함).
+  - 서버 Core 전체 통과(208.143초, `TestLocationHistorySurvivesFCMUnregisteredAndFaviconServed` 포함) + 설치기 HTTPS 테스트 통과 + Inno Setup `1.15.36` 검증(payload 30개).
+  - `output/OnTechChat-v1.8.12-play.aab`: `28324425` bytes / SHA256 `dd318b583b76020e342be14e5e74799cfaae99c01053e35d9d153709cbf613fb` (`jarsigner -verify` 통과, 비-디버그 4096비트 RSA 업로드 키).
+  - `output/OnTechChat-v1.8.12-arm64.apk`: `28503644` bytes / SHA256 `a4249522f3309eef3c2007667543b9f0dd7675d65ea336f546ca7a2d5429b4a0` (`apksigner`/`zipalign`/`aapt2` 통과, 기존 서명 유지).
+  - `output/OnTechChat-Server-Setup-v1.15.36-x64.exe`: `34387780` bytes / SHA256 `7fa64167a03a2e80d293be57494f2b8df86457bf34d67cff91c401d207854762`.
+  - `output/android-update.json`: `526` bytes / SHA256 `1ec244a76adb46131fcf217b01f4afc600d88018f2d54d4058de2793854de7a6`.
+- **미완료/참고**:
+  - 실제 휴대전화에서 Play 내부 테스트 설치·화면 꺼짐 장시간 GPS 측정·운영 서버 `v1.15.36` 설치는 별도 실기기/운영 확인 필요.
+  - 프로덕션 공개 배포 시 Play Console의 `앱 설정 완료`(스토어 등록정보·개인정보처리방침 URL·데이터 보안·백그라운드 위치 선언) 및 비공개 테스트(12명/14일) 절차가 추가로 필요함.
+
 # 완료 — GitHub v1.15.35 정식 릴리스 게시 (2026-10-31 15:19 KST)
 
 - 소스 커밋: 92e99310bb21ee96de038b8665c4363eb390b400.

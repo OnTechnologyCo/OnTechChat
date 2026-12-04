@@ -2,6 +2,7 @@ using Android.App;
 using Android.Content;
 using Android.Content.PM;
 using Android.Graphics;
+using Android.Graphics.Drawables;
 using Android.OS;
 using Android.Text;
 using Android.Views;
@@ -43,7 +44,6 @@ public sealed partial class MainActivity : Activity
                 Run(async () => { await ResumeSessionAsync(); });
             else ShowLogin(state.Session is not null ? "세션이 만료되었습니다. 다시 로그인하세요." : "");
             if (state.LocationSharingEnabled) LocationShareService.EnsureRunning(this);
-            _ = LocationShareService.SyncPendingRevocationAsync();
             _ = PushCoordinator.RefreshAsync();
         }
         catch (Exception error)
@@ -82,19 +82,33 @@ public sealed partial class MainActivity : Activity
     private void Shell()
     {
         root = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        root.SetBackgroundColor(Color.Rgb(244, 246, 251));
+        root.SetBackgroundColor(Color.Rgb(248, 250, 252));
         root.SetOnApplyWindowInsetsListener(new Insets());
         var bar = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        bar.SetBackgroundColor(Color.White);
         bar.SetGravity(GravityFlags.CenterVertical);
-        bar.SetPadding(Dp(16), Dp(4), Dp(8), Dp(4));
-        title = new TextView(this) { Text = "ONTECH  /  CHAT", TextSize = 17, Typeface = Typeface.DefaultBold };
-        title.SetTextColor(Color.Rgb(23, 52, 94));
-        bar.AddView(title, new LinearLayout.LayoutParams(0, Dp(48), 1)); title.Gravity = GravityFlags.CenterVertical;
-        var menu = new Button(this) { Text = "메뉴", TextSize = 13 };
-        menu.Click += (_, _) => ShowMenu(); bar.AddView(menu);
+        bar.SetPadding(Dp(14), Dp(6), Dp(12), Dp(6));
+        bar.Elevation = Dp(2);
+        var logo = new ImageView(this);
+        logo.SetImageResource(Resource.Drawable.app_icon);
+        logo.SetScaleType(ImageView.ScaleType.FitCenter);
+        bar.AddView(logo, new LinearLayout.LayoutParams(Dp(30), Dp(30)) { RightMargin = Dp(10) });
+        title = new TextView(this) { Text = "ONTECH CHAT", TextSize = 16, Typeface = Typeface.DefaultBold };
+        title.SetTextColor(Color.Rgb(15, 23, 42));
+        bar.AddView(title, new LinearLayout.LayoutParams(0, Dp(40), 1)); title.Gravity = GravityFlags.CenterVertical;
+        var menu = BuildRoundedAction("메뉴 · 설정", Color.Rgb(239, 246, 255), Color.Rgb(29, 78, 216), Color.Rgb(191, 219, 254));
+        menu.TextSize = 12.5f;
+        menu.SetPadding(Dp(12), Dp(6), Dp(12), Dp(6));
+        menu.SetMinimumHeight(Dp(34)); menu.SetMinHeight(Dp(34));
+        menu.Click += (_, _) => OpenUnifiedMenu();
+        bar.AddView(menu, new LinearLayout.LayoutParams(-2, Dp(34)));
         root.AddView(bar);
-        status = new TextView(this) { TextSize = 12 };
-        status.SetPadding(Dp(16), Dp(5), Dp(16), Dp(5)); status.SetTextColor(Color.Rgb(80, 96, 119));
+        var divider = new View(this);
+        divider.SetBackgroundColor(Color.Rgb(226, 232, 240));
+        root.AddView(divider, new LinearLayout.LayoutParams(-1, Dp(1)));
+        status = new TextView(this) { TextSize = 11.5f };
+        status.SetBackgroundColor(Color.Rgb(241, 245, 249));
+        status.SetPadding(Dp(16), Dp(5), Dp(16), Dp(5)); status.SetTextColor(Color.Rgb(71, 85, 105));
         root.AddView(status);
         SetContentView(root); root.RequestApplyInsets();
     }
@@ -107,31 +121,72 @@ public sealed partial class MainActivity : Activity
             Web.StopLoading(); (Web.Parent as ViewGroup)?.RemoveView(Web);
             Web.SetWebViewClient(new WebViewClient()); Web.Destroy(); Web.Dispose(); Web = null;
         }
-        while (root.ChildCount > 2) root.RemoveViewAt(2);
+        while (root.ChildCount > 3) root.RemoveViewAt(3);
     }
     private void ShowLogin(string message = "")
     {
         if (destroyed) return;
-        ClearBody(); ServerOrigin = null; title.Text = "ONTECH  /  CHAT";
+        ClearBody(); ServerOrigin = null; title.Text = "ONTECH CHAT";
         status.Text = message.Length == 0 ? "서버 주소와 채팅 계정으로 로그인하세요." : message;
         var scroll = new ScrollView(this) { FillViewport = true };
-        var form = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        form.SetPadding(Dp(24), Dp(25), Dp(24), Dp(24)); scroll.AddView(form);
-        form.AddView(new TextView(this) { Text = "어디서나 채팅과 인증함", TextSize = 24, Typeface = Typeface.DefaultBold });
-        var hint = new TextView(this) { Text = "온테크 서버 주소가 기본으로 입력됩니다.\n주소 연결을 확인한 뒤 채팅 계정으로 로그인하세요.\n네이버 메일 비밀번호가 아닌, 관리자가 발급한 채팅 비밀번호를 입력합니다.", TextSize = 14 };
-        hint.SetPadding(0, Dp(12), 0, Dp(25)); form.AddView(hint);
-        var address = Input(form, "서버 HTTPS 주소", "https://chat.example.com", InputTypes.ClassText | InputTypes.TextVariationUri);
+        scroll.SetBackgroundColor(Color.Rgb(241, 245, 249));
+        var wrap = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        wrap.SetPadding(Dp(18), Dp(20), Dp(18), Dp(24));
+        scroll.AddView(wrap);
+
+        var card = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        card.SetPadding(Dp(20), Dp(22), Dp(20), Dp(20));
+        var cardBg = new GradientDrawable();
+        cardBg.SetColor(Color.White);
+        cardBg.SetCornerRadius(Dp(20));
+        cardBg.SetStroke(Dp(1), Color.Rgb(226, 232, 240));
+        card.Background = cardBg;
+        card.Elevation = Dp(2);
+        wrap.AddView(card, new LinearLayout.LayoutParams(-1, -2));
+
+        var hero = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        hero.SetGravity(GravityFlags.CenterVertical);
+        var heroIcon = new ImageView(this);
+        heroIcon.SetImageResource(Resource.Drawable.app_icon);
+        hero.AddView(heroIcon, new LinearLayout.LayoutParams(Dp(50), Dp(50)) { RightMargin = Dp(12) });
+        var heroText = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        var heading = new TextView(this) { Text = "온테크 채팅", TextSize = 22, Typeface = Typeface.DefaultBold };
+        heading.SetTextColor(Color.Rgb(15, 23, 42));
+        heroText.AddView(heading);
+        var sub = new TextView(this) { Text = "그룹 채팅 · 위치 공유 · AI 대화", TextSize = 12.5f };
+        sub.SetTextColor(Color.Rgb(37, 99, 235));
+        heroText.AddView(sub);
+        hero.AddView(heroText);
+        card.AddView(hero, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(14) });
+
+        var hint = new TextView(this) { Text = "온테크 서버 주소가 기본으로 입력됩니다.\n주소 연결을 확인한 뒤 채팅 계정으로 로그인하세요.\n네이버 메일 비밀번호가 아닌, 관리자가 발급한 채팅 비밀번호를 입력합니다.", TextSize = 12.5f };
+        hint.SetTextColor(Color.Rgb(100, 116, 139));
+        hint.SetLineSpacing(Dp(3), 1f);
+        card.AddView(hint, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(16) });
+
+        var address = Input(card, "서버 HTTPS 주소", "https://chat.example.com", InputTypes.ClassText | InputTypes.TextVariationUri);
         var savedAddress = SecureState.Read().Origin.TrimEnd('/');
         address.Text = string.IsNullOrWhiteSpace(savedAddress) ? "https://175.119.187.91:49333" : savedAddress;
-        var useDefault = new Button(this) { Text = "기본 서버 주소 사용" };
+        var useDefault = BuildRoundedAction("기본 서버 주소 사용", Color.Rgb(241, 245, 249), Color.Rgb(51, 65, 85), Color.Rgb(226, 232, 240));
         useDefault.Click += (_, _) => { address.Text = "https://175.119.187.91:49333"; status.Text = "기본 주소를 입력했습니다. 주소 연결만 확인을 누르세요."; };
-        form.AddView(useDefault);
-        var username = Input(form, "채팅 아이디", "한글 아이디도 사용 가능", InputTypes.ClassText | InputTypes.TextVariationVisiblePassword);
-        var password = Input(form, "채팅 비밀번호", "비밀번호", InputTypes.ClassText | InputTypes.TextVariationPassword);
-        var diagnostic = new TextView(this) { TextSize = 13, Text = "연결 결과와 실패 원인이 여기에 표시됩니다." };
-        diagnostic.SetTextIsSelectable(true); diagnostic.SetPadding(0,Dp(12),0,Dp(12));
+        card.AddView(useDefault, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(14) });
+        var username = Input(card, "채팅 아이디", "한글 아이디도 사용 가능", InputTypes.ClassText | InputTypes.TextVariationVisiblePassword);
+        var password = Input(card, "채팅 비밀번호", "비밀번호", InputTypes.ClassText | InputTypes.TextVariationPassword);
+
+        var diagnostic = new TextView(this) { TextSize = 12, Text = "연결 결과와 실패 원인이 여기에 표시됩니다." };
+        diagnostic.SetTextColor(Color.Rgb(71, 85, 105));
+        diagnostic.SetTextIsSelectable(true);
+        diagnostic.SetPadding(Dp(12), Dp(10), Dp(12), Dp(10));
+        var diagBg = new GradientDrawable();
+        diagBg.SetColor(Color.Rgb(248, 250, 252));
+        diagBg.SetCornerRadius(Dp(12));
+        diagBg.SetStroke(Dp(1), Color.Rgb(226, 232, 240));
+        diagnostic.Background = diagBg;
+
         void DisplayReport(ConnectionReport report) { lastDiagnostic=report.Text; diagnostic.Text=lastDiagnostic; status.Text=report.Success?"주소 연결 확인 완료":"접속 실패 · 아래 진단을 확인하세요."; }
-        var connect = new Button(this) { Text = "로그인하고 채팅 열기" };
+        var connect = BuildRoundedAction("로그인하고 채팅 열기", Color.Rgb(37, 99, 235), Color.White);
+        connect.TextSize = 15;
+        connect.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
         connect.Click += (_, _) => Run(async () =>
         {
             Uri? origin=null;connect.Enabled=false;status.Text="HTTPS 서버 확인 및 로그인 중…";
@@ -148,8 +203,9 @@ public sealed partial class MainActivity : Activity
             catch(Exception e){if(!destroyed)DisplayReport(ConnectionDiagnostics.Failure(e,origin));}
             finally{if(!destroyed)connect.Enabled=true;}
         });
-        form.AddView(connect);
-        var check = new Button(this) { Text = "주소 연결만 확인" };
+        card.AddView(connect, new LinearLayout.LayoutParams(-1, Dp(48)) { TopMargin = Dp(4), BottomMargin = Dp(10) });
+
+        var check = BuildRoundedAction("주소 연결만 확인", Color.Rgb(239, 246, 255), Color.Rgb(29, 78, 216), Color.Rgb(191, 219, 254));
         check.Click += (_, _) => Run(async () =>
         {
             check.Enabled=false;connect.Enabled=false;status.Text="주소·HTTPS·채팅 서버 응답을 확인 중…";
@@ -163,21 +219,38 @@ public sealed partial class MainActivity : Activity
             }
             finally{if(!destroyed){check.Enabled=true;connect.Enabled=true;}}
         });
-        form.AddView(check);form.AddView(diagnostic);
-        var copy=new Button(this){Text="진단 결과 복사"};
-        copy.Click+=(_,_)=>{if(lastDiagnostic.Length==0){Notice("주소 연결만 확인을 먼저 누르세요.");return;}var clipboard=(Android.Content.ClipboardManager)GetSystemService(ClipboardService)!;clipboard.PrimaryClip=ClipData.NewPlainText("OnTech 연결 진단",lastDiagnostic);Notice("주소와 진단코드만 복사했습니다. 비밀번호·토큰은 포함하지 않습니다.");};form.AddView(copy);
-        var browser=new Button(this){Text="입력 주소를 브라우저로 열기"};
-        browser.Click+=(_,_)=>Run(()=>{var origin=UrlPolicy.Origin(address.Text??"");StartActivity(new Intent(Intent.ActionView,Android.Net.Uri.Parse(origin.AbsoluteUri)));return TTask.CompletedTask;});form.AddView(browser);
-        var foot = new TextView(this) { Text = "앱 1.8.7 · Firebase ontech-chat\nHTTP·인증서 오류 우회는 지원하지 않습니다.\n메일 비밀번호와 Firebase 서버 비공개 키는 앱에 저장하지 않습니다.", TextSize = 12 };
-        foot.SetPadding(0, Dp(24), 0, 0); form.AddView(foot);
+        card.AddView(check, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(10) });
+        card.AddView(diagnostic, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(10) });
+
+        var toolsRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        var copy = BuildRoundedAction("진단 복사", Color.Rgb(241, 245, 249), Color.Rgb(51, 65, 85), Color.Rgb(226, 232, 240));
+        copy.Click+=(_,_)=>{if(lastDiagnostic.Length==0){Notice("주소 연결만 확인을 먼저 누르세요.");return;}var clipboard=(Android.Content.ClipboardManager)GetSystemService(ClipboardService)!;clipboard.PrimaryClip=ClipData.NewPlainText("OnTech 연결 진단",lastDiagnostic);Notice("주소와 진단코드만 복사했습니다. 비밀번호·토큰은 포함하지 않습니다.");};
+        var browser = BuildRoundedAction("브라우저로 열기", Color.Rgb(241, 245, 249), Color.Rgb(51, 65, 85), Color.Rgb(226, 232, 240));
+        browser.Click+=(_,_)=>Run(()=>{var origin=UrlPolicy.Origin(address.Text??"");StartActivity(new Intent(Intent.ActionView,Android.Net.Uri.Parse(origin.AbsoluteUri)));return TTask.CompletedTask;});
+        toolsRow.AddView(copy, new LinearLayout.LayoutParams(0, -2, 1) { RightMargin = Dp(8) });
+        toolsRow.AddView(browser, new LinearLayout.LayoutParams(0, -2, 1));
+        card.AddView(toolsRow, new LinearLayout.LayoutParams(-1, -2));
+
+        var foot = new TextView(this) { Text = "앱 1.8.13 · Firebase ontech-chat\nHTTP·인증서 오류 우회는 지원하지 않습니다.\n메일 비밀번호와 Firebase 서버 비공개 키는 앱에 저장하지 않습니다.", TextSize = 11.5f };
+        foot.SetTextColor(Color.Rgb(100, 116, 139));
+        foot.SetPadding(Dp(4), Dp(16), Dp(4), 0);
+        wrap.AddView(foot);
         root.AddView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     }
     private EditText Input(LinearLayout parent, string label, string placeholder, InputTypes type)
     {
-        parent.AddView(new TextView(this) { Text = label, TextSize = 13 });
-        var input = new EditText(this) { Hint = placeholder, TextSize = 15, InputType = type };
-        input.SetSingleLine(true); input.SetPadding(Dp(8), Dp(8), Dp(8), Dp(8));
-        parent.AddView(input, new LinearLayout.LayoutParams(-1, Dp(56)) { BottomMargin = Dp(16) }); return input;
+        var lbl = new TextView(this) { Text = label, TextSize = 12.5f, Typeface = Typeface.DefaultBold };
+        lbl.SetTextColor(Color.Rgb(51, 65, 85));
+        parent.AddView(lbl, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(5) });
+        var input = new EditText(this) { Hint = placeholder, TextSize = 14.5f, InputType = type };
+        input.SetSingleLine(true); input.SetPadding(Dp(13), Dp(11), Dp(13), Dp(11));
+        input.SetTextColor(Color.Rgb(15, 23, 42));
+        var bg = new GradientDrawable();
+        bg.SetColor(Color.Rgb(248, 250, 252));
+        bg.SetCornerRadius(Dp(12));
+        bg.SetStroke(Dp(1), Color.Rgb(203, 213, 225));
+        input.Background = bg;
+        parent.AddView(input, new LinearLayout.LayoutParams(-1, Dp(48)) { BottomMargin = Dp(13) }); return input;
     }
     private bool restoringSession, connectionWaiting;
     internal bool ReconnectWebPending;
@@ -213,12 +286,24 @@ public sealed partial class MainActivity : Activity
         title.Text = "온테크 채팅 · " + session.Username;
         ShowConnectionFailure(error);
         lastDiagnostic = ConnectionDiagnostics.Failure(error, ServerOrigin).Text;
-        var panel = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        panel.SetPadding(Dp(24), Dp(24), Dp(24), Dp(24));
-        panel.AddView(new TextView(this) { Text = "서버가 다시 시작되면 자동으로 연결합니다.\n저장된 로그인은 유지됩니다.\n\n" + lastDiagnostic, TextSize = 15 });
-        var retry = new Button(this) { Text = "지금 다시 연결" };
-        retry.Click += (_, _) => Run(ResumeSessionAsync); panel.AddView(retry);
-        root.AddView(panel, new LinearLayout.LayoutParams(-1, 0, 1));
+        var wrap = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        wrap.SetBackgroundColor(Color.Rgb(241, 245, 249));
+        wrap.SetPadding(Dp(20), Dp(24), Dp(20), Dp(24));
+        var card = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        card.SetPadding(Dp(20), Dp(22), Dp(20), Dp(20));
+        var bg = new GradientDrawable();
+        bg.SetColor(Color.White); bg.SetCornerRadius(Dp(18)); bg.SetStroke(Dp(1), Color.Rgb(226, 232, 240));
+        card.Background = bg;
+        var msg = new TextView(this) { Text = "서버가 다시 시작되면 자동으로 연결합니다.\n저장된 로그인은 유지됩니다.\n\n" + lastDiagnostic, TextSize = 14 };
+        msg.SetTextColor(Color.Rgb(51, 65, 85));
+        msg.SetLineSpacing(Dp(3), 1f);
+        card.AddView(msg, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(16) });
+        var retry = BuildRoundedAction("지금 다시 연결", Color.Rgb(37, 99, 235), Color.White);
+        retry.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
+        retry.Click += (_, _) => Run(ResumeSessionAsync);
+        card.AddView(retry, new LinearLayout.LayoutParams(-1, Dp(46)));
+        wrap.AddView(card, new LinearLayout.LayoutParams(-1, -2));
+        root.AddView(wrap, new LinearLayout.LayoutParams(-1, 0, 1));
     }
     private async TTask OpenSessionAsync(LoginSession session, bool showWeb = true)
     {
@@ -276,6 +361,32 @@ public sealed partial class MainActivity : Activity
         CookieManager.Instance!.RemoveAllCookies(null); CookieManager.Instance.Flush(); WebStorage.Instance!.DeleteAllData();
         ShowLogin(reportFailure && !revoked ? "앱에서 로그아웃했습니다. 서버 연결 실패로 기기 해제는 확인하지 못했습니다. 서버 기기 관리에서도 확인하세요." : "로그아웃했습니다.");
     }
+    private void OpenUnifiedMenu()
+    {
+        var web = Web;
+        if (destroyed || web is null || ServerOrigin is null || SecureState.Read().Session is not { Active: true } ||
+            !Uri.TryCreate(web.Url, UriKind.Absolute, out var uri) ||
+            uri.GetLeftPart(UriPartial.Authority) != ServerOrigin.GetLeftPart(UriPartial.Authority) || uri.AbsolutePath != "/")
+        {
+            ShowMenu();
+            return;
+        }
+        try
+        {
+            web.EvaluateJavascript("typeof ontechToggleMenu==='function'?ontechToggleMenu():false", new Callback(value =>
+            {
+                if (destroyed) return;
+                if (value?.ToString() != "true") ShowMenu();
+            }));
+        }
+        catch (Java.Lang.IllegalStateException) { ShowMenu(); }
+    }
+    internal void ShowConnectionDiagnostics() =>
+        new AlertDialog.Builder(this)!.SetTitle("서버 연결 진단")!.SetMessage(lastDiagnostic.Length == 0 ? "저장된 연결 오류가 없습니다." : lastDiagnostic)!.SetPositiveButton("닫기", (_, _) => { })!.Show();
+    internal void ReloadWebOrSession() { if (Web is null) Run(ResumeSessionAsync); else Web.Reload(); }
+    internal void RetryPushRegistration() => Run(async () => { await PushCoordinator.RefreshAsync(true); ShowPushInfo(); });
+    internal void ShowStartupDiagnosticsPublic() => ShowStartupDiagnostics();
+    internal void ShowPushInfoPublic() => ShowPushInfo();
     private void ShowMenu()
     {
         bool loggedIn = SecureState.Read().Session is { Active: true };
@@ -347,7 +458,6 @@ public sealed partial class MainActivity : Activity
     {
         base.OnResume(); resumed = true; if (startupFailed) return; _ = ResumeHistoryAsync(); Web?.OnResume(); Web?.ResumeTimers(); ResumeUpdateInstall(); QueueNotificationCheck(); QueueUpdateCheck();
         if (SecureState.Read().LocationSharingEnabled) LocationShareService.EnsureRunning(this);
-        _ = LocationShareService.SyncPendingRevocationAsync();
         if (Web is not null && DateTime.UtcNow - pausedAt > TimeSpan.FromSeconds(60)) Web.Reload();
         ui?.RemoveCallbacks(CheckSession);ui?.PostDelayed(CheckSession, 1000); _ = PushCoordinator.RefreshAsync();
     }

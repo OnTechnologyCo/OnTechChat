@@ -21,6 +21,12 @@ internal sealed class ChatWebClient(MainActivity owner) : WebViewClient
                 else if(raw=="ontechchat://app-update")owner.RunOnUiThread(owner.BeginUpdateCheck);
                 else if(raw=="ontechchat://location-sharing-settings")owner.RunOnUiThread(owner.ShowLocationHistorySettings);
                 else if(raw=="ontechchat://location-history-settings")owner.RunOnUiThread(owner.ShowLocationHistorySettings);
+                else if(raw=="ontechchat://history-notification-settings")owner.RunOnUiThread(owner.OpenHistoryNotificationSettings);
+                else if(raw=="ontechchat://push-info")owner.RunOnUiThread(owner.ShowPushInfoPublic);
+                else if(raw=="ontechchat://push-refresh")owner.RunOnUiThread(owner.RetryPushRegistration);
+                else if(raw=="ontechchat://reload-web")owner.RunOnUiThread(owner.ReloadWebOrSession);
+                else if(raw=="ontechchat://connection-diagnostics")owner.RunOnUiThread(owner.ShowConnectionDiagnostics);
+                else if(raw=="ontechchat://startup-diagnostics")owner.RunOnUiThread(owner.ShowStartupDiagnosticsPublic);
                 else if(System.Text.RegularExpressions.Regex.Match(raw,@"^ontechchat://open-location\?request=([a-zA-Z0-9_-]{8,100})\z") is {Success:true} map)owner.RunOnUiThread(()=>owner.OpenLocationMap(map.Groups[1].Value));
                 else if(NativeFeaturePolicy.LocationTarget(raw,out var type,out var id))owner.RunOnUiThread(()=>owner.BeginShareLocation(type,id));
             }

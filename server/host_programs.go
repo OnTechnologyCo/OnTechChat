@@ -669,7 +669,7 @@ func (a *App) diagnoseAgentRuntime(w http.ResponseWriter, r *http.Request, u Use
 	}
 	claudeReady := false
 	for _, p := range a.cfg.AI.Providers {
-		if p.Enabled && p.Type == "claude_cli" {
+		if p.Enabled && isAutomaticAgentProvider(p.Type) {
 			if ready, _ := aiProviderRuntimeState(p); ready {
 				claudeReady = true
 				break

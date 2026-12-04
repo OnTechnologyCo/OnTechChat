@@ -7,7 +7,7 @@ namespace OnTechChat;
 public sealed record ConnectionReport(bool Success, string Code, string Address, string Detail)
 {
     // 로그인 입력값·토큰·비밀번호·서버 원문 HTML을 보고서에 포함하지 않습니다.
-    public string Text => $"앱 1.8.7 · 진단 {Code}\n{(Address.Length > 0 ? "주소: " + Address + "\n" : "")}{Detail}";
+    public string Text => $"앱 1.8.13 · 진단 {Code}\n{(Address.Length > 0 ? "주소: " + Address + "\n" : "")}{Detail}";
 }
 public static class ConnectionDiagnostics
 {

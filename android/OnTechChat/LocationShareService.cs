@@ -127,7 +127,7 @@ public sealed partial class LocationShareService : Service
         catch { _ = ReportFailureAsync(requestID, revision, "background_restricted"); }
     }
 
-    private static void DisableStateOnly()
+    private static void DisableStateOnly(bool revokeOnServer)
     {
         SecureState.Update(s =>
         {
@@ -136,13 +136,13 @@ public sealed partial class LocationShareService : Service
             s.LocationAllowedUsers = [];
             s.LocationGrantRevision = "";
             s.LocationSharingAccount = "";
-            s.LocationSharingRevocationPending = true;
+            s.LocationSharingRevocationPending = revokeOnServer;
         });
     }
 
-    public static void DisableLocally(Context context)
+    public static void DisableLocally(Context context, bool revokeOnServer = true)
     {
-        DisableStateOnly();
+        DisableStateOnly(revokeOnServer);
         instance?.measuring?.Cancel();
         instance?.StopNow();
         try
@@ -227,9 +227,9 @@ public sealed partial class LocationShareService : Service
                 DateTimeOffset.FromUnixTimeSeconds(sent).ToLocalTime().ToString("HH:mm:ss"));
         }
         catch (System.OperationCanceledException) { await ReportFailureAsync(requestID,revision,"timeout"); }
-        catch (ApiException ex) when (ex.Status is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
+        catch (ApiException ex) when (ex.SessionInvalid)
         {
-            DisableLocally(this);
+            DisableLocally(this, false);
             StopNow();
         }
         catch (Exception ex)

@@ -32,7 +32,7 @@ type LocationHistoryPoint struct {
 
 func historyGrantActive(st *State, d Device) bool {
 	g := d.LocationHistory
-	if g == nil || !g.Enabled || (g.FollowSharing && !activeLocationGrant(st, d)) {
+	if g == nil || !g.Enabled || (g.FollowSharing && !locationSharingConsentActive(st, d)) {
 		return false
 	}
 	u, ok := st.Users[d.UserID]
@@ -123,7 +123,7 @@ func (a *App) setLocationHistorySettings(w http.ResponseWriter, r *http.Request,
 		if d.UserID != u.ID {
 			return forbidden()
 		}
-		if in.Enabled && (in.Share || in.FollowSharing) && !activeLocationGrant(st, d) {
+		if in.Enabled && (in.Share || in.FollowSharing) && !locationSharingConsentActive(st, d) {
 			return bad("친구에게 경로를 공유하려면 먼저 내 위치 조회를 허용하세요.")
 		}
 		hash := digest(tokenFrom(r))
@@ -255,7 +255,7 @@ func (a *App) getLocationHistory(w http.ResponseWriter, r *http.Request, u User)
 		}
 		devices := map[string]bool{}
 		for id, d := range st.Devices {
-			if d.UserID == target && historyGrantActive(st, d) && d.LocationHistory.Share && grantAllows(st, d, u.ID) {
+			if d.UserID == target && historyGrantActive(st, d) && d.LocationHistory.Share && grantAllowsRequester(st, d, u.ID, false) {
 				devices[id] = true
 			}
 		}

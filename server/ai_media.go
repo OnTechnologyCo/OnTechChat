@@ -292,10 +292,13 @@ func (a *App) commitAIMedia(owner, room string, media *aiMedia, fn func(*State, 
 }
 
 func requireCLIImageSupport(ctx context.Context, p AIProviderConfig) error {
-	if p.Type == "claude_cli" {
+	if p.Type == "claude_cli" || p.Type == "antigravity_cli" {
 		if m := mediaFrom(ctx); m != nil {
 			for _, in := range m.Inputs {
 				if in.ImagePath != "" {
+					if p.Type == "antigravity_cli" {
+						return AIExecutionError{Code: "AI_IMAGE_PROVIDER_UNSUPPORTED", Public: "현재 Antigravity CLI 연결은 이미지 입력을 지원하지 않습니다. Codex 또는 이미지 입력을 지원하는 OpenAI API 모델을 사용하세요."}
+					}
 					return AIExecutionError{Code: "AI_IMAGE_PROVIDER_UNSUPPORTED", Public: "현재 Claude CLI 연결은 이미지 입력을 지원하지 않습니다. Codex 또는 이미지 입력을 지원하는 API 모델을 사용하세요."}
 				}
 			}

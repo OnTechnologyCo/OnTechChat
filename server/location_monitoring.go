@@ -16,9 +16,9 @@ type LocationGrant struct {
 	LastSent    int64    `json:"last_sent_at,omitempty"`
 }
 
-func activeLocationGrant(st *State, d Device) bool {
+func locationSharingConsentActive(st *State, d Device) bool {
 	g := d.LocationSharing
-	if g == nil || !g.Enabled || g.Revision == "" || g.SessionHash == "" || d.NotificationDelivery != "app" || len(d.Token) < 20 {
+	if g == nil || !g.Enabled || g.Revision == "" || g.SessionHash == "" {
 		return false
 	}
 	u, ok := st.Users[d.UserID]
@@ -26,8 +26,19 @@ func activeLocationGrant(st *State, d Device) bool {
 	return ok && !u.Disabled && !u.LocationRequestsDisabled && valid && se.UserID == d.UserID && se.active()
 }
 
-func grantAllows(st *State, d Device, requester string) bool {
-	if !activeLocationGrant(st, d) {
+func activeLocationGrant(st *State, d Device) bool {
+	if !locationSharingConsentActive(st, d) || d.NotificationDelivery != "app" || len(d.Token) < 20 {
+		return false
+	}
+	return true
+}
+
+func grantAllowsRequester(st *State, d Device, requester string, requirePush bool) bool {
+	if requirePush {
+		if !activeLocationGrant(st, d) {
+			return false
+		}
+	} else if !locationSharingConsentActive(st, d) {
 		return false
 	}
 	// 친구 목록과 동일하게 현재 등록된 활성 계정을 매 요청마다 확인합니다.
@@ -47,6 +58,10 @@ func grantAllows(st *State, d Device, requester string) bool {
 		return ok && !u.Disabled && id != d.UserID
 	}
 	return false
+}
+
+func grantAllows(st *State, d Device, requester string) bool {
+	return grantAllowsRequester(st, d, requester, true)
 }
 
 func selectAutoLocationDevice(st *State, target, requester string) (Device, bool) {

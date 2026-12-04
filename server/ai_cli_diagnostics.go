@@ -14,6 +14,8 @@ func cliCommandName(providerType string) string {
 		return "codex"
 	case "claude_cli":
 		return "claude"
+	case "antigravity_cli":
+		return "agy"
 	}
 	return ""
 }

@@ -1,5 +1,5 @@
 'use strict';
-let friendList=[], currentTab='friends', syncTimer=null, friendsSerial=0, roomsSerial=0, messengerEpoch=0;
+let friendList=[], currentTab='friends', previousMainTab='friends', syncTimer=null, friendsSerial=0, roomsSerial=0, messengerEpoch=0;
 let displayedMessages=[], loadingOlder=false, pageHasMore=false, readSending=0, lastReadSent=0;
 const drafts=new Map();
 let aiCatalog={enabled:false,default_model_id:'',models:[]},aiFriends=[],activeAIRequest=null,aiPollTimer=null;
@@ -21,7 +21,7 @@ function avatarNode(user,size='',kind=''){
  }
  return node;
 }
-function resetMessenger(){if(typeof clearComposerDrafts==='function')clearComposerDrafts();if(typeof resetAutoHelp==='function')resetAutoHelp();if(typeof closeConversationHelp==='function')closeConversationHelp();messengerEpoch++;friendList=[];aiFriends=[];friendsSerial++;roomsSerial++;clearTimeout(syncTimer);clearTimeout(aiPollTimer);clearTimeout(agentPollTimer);aiPollTimer=agentPollTimer=null;activeAIRequest=activeAgentJob=null;aiCatalog={enabled:false,default_model_id:'',models:[]};displayedMessages=[];drafts.clear();currentTab='friends';$('workspace').classList.remove('chat-open');$('friend-list').replaceChildren();$('my-profile').replaceChildren();$('settings-profile').replaceChildren();$('list-search').value='';$('ai-controls').hidden=true;lastReadSent=readSending=0;}
+function resetMessenger(){if(typeof clearComposerDrafts==='function')clearComposerDrafts();if(typeof resetAutoHelp==='function')resetAutoHelp();if(typeof closeConversationHelp==='function')closeConversationHelp();messengerEpoch++;friendList=[];aiFriends=[];friendsSerial++;roomsSerial++;clearTimeout(syncTimer);clearTimeout(aiPollTimer);clearTimeout(agentPollTimer);aiPollTimer=agentPollTimer=null;activeAIRequest=activeAgentJob=null;aiCatalog={enabled:false,default_model_id:'',models:[]};displayedMessages=[];drafts.clear();currentTab='friends';previousMainTab='friends';$('workspace').classList.remove('chat-open');$('friend-list').replaceChildren();$('my-profile').replaceChildren();$('settings-profile').replaceChildren();$('ai-tab-friends')?.replaceChildren();$('ai-room-list')?.replaceChildren();$('list-search').value='';$('ai-controls').hidden=true;syncAITabAvailability();lastReadSent=readSending=0;}
 async function enter(user){
  currentUser=user;$('login-screen').hidden=true;$('workspace').hidden=false;$('account-name').textContent=user.username;$('admin-button').hidden=!['admin','superadmin'].includes(user.role);$('settings-button').hidden=user.role!=='superadmin';
  switchTab('friends',false);connectEvents();await Promise.all([refreshFriends(),refreshRooms(),refreshAICatalog(),refreshAIFriends()]);
@@ -38,21 +38,56 @@ function connectEvents(){if(stream)stream.close();stream=new EventSource('/api/e
  stream.onerror=()=>setConnection('연결 복구 중',false);
 }
 async function refreshFriends(){const seq=++friendsSerial,epoch=messengerEpoch;const rows=await api('/friends');if(!currentUser||epoch!==messengerEpoch||seq!==friendsSerial)return;friendList=rows;const me=rows.find(u=>u.id===currentUser.id);if(me)currentUser={...currentUser,...me};renderFriends();renderSettingsProfile();}
-async function refreshAIFriends(){try{aiFriends=await api('/ai/friends');}catch(e){aiFriends=[];if(e.status===401)throw e;}if(currentUser)renderFriends();}
-async function openAIFriend(profile){if(!profile?.available){toast(profile?.unavailable_reason||'현재 AI 친구를 사용할 수 없습니다.');return;}const out=await api('/ai/friends/'+encodeURIComponent(profile.id)+'/open','POST',{});await refreshRooms();switchTab('chats',false);const room=roomList.find(r=>r.id===out.id);if(room)await selectRoom(room);}
+async function refreshAIFriends(){try{aiFriends=await api('/ai/friends');}catch(e){aiFriends=[];if(e.status===401)throw e;}if(currentUser){syncAITabAvailability();renderFriends();renderAITab();}}
+async function openAIFriend(profile){if(!profile?.available){toast(profile?.unavailable_reason||'현재 AI 친구를 사용할 수 없습니다.');return;}const out=await api('/ai/friends/'+encodeURIComponent(profile.id)+'/open','POST',{});await refreshRooms();switchTab(isAIEnabled()?'ai':'chats',false);const room=roomList.find(r=>r.id===out.id);if(room)await selectRoom(room);}
 async function refreshRooms(){const seq=++roomsSerial,epoch=messengerEpoch;const rows=await api('/rooms');if(!currentUser||epoch!==messengerEpoch||seq!==roomsSerial)return;roomList=rows;
  if(currentRoom){const next=rows.find(r=>r.id===currentRoom.id);if(!next){closeConversation(false);toast('대화 목록이 변경되었습니다.');}else{currentRoom=next;updateChatHeader();if(next.kind==='ai'){trackAIRequest(next.ai_request||null);trackAgentJob(next.agent_job||null);}}}
  renderRooms();
 }
-function switchTab(tab,close=true){if(!['friends','chats','preferences'].includes(tab))return;if(close&&currentRoom)closeConversation(false);currentTab=tab;
- $('tab-title').textContent={friends:'친구',chats:'채팅',preferences:'설정'}[tab];
- for(const name of ['friends','chats','preferences'])$(name+'-panel').hidden=name!==tab;
- document.querySelectorAll('.tab-button').forEach(b=>{const active=b.dataset.tab===tab;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));});
- $('list-search').closest('label').hidden=tab==='preferences';$('new-room-button').hidden=tab==='preferences';$('list-search').value='';$('list-search').placeholder=tab==='friends'?'이름 또는 아이디 검색':'대화방 · 최근 메시지 검색';$('list-search').setAttribute('aria-label',tab==='friends'?'친구 검색':'채팅 검색');
- renderFriends();renderRooms();renderSettingsProfile();if(close&&location.search)history.replaceState({tab},'', '/');
+function isAIEnabled(){
+ return (!!aiCatalog.enabled&&Array.isArray(aiCatalog.models)&&aiCatalog.models.length>0)||aiFriends.some(p=>p&&p.available);
 }
+function syncAITabAvailability(){
+ const enabled=isAIEnabled(),btn=$('ai-tab-button');
+ if(btn){
+  btn.disabled=!enabled;
+  if(enabled){btn.removeAttribute('aria-disabled');btn.title='AI 대화';}
+  else{btn.setAttribute('aria-disabled','true');btn.title='서버에서 AI 기능이 비활성화되어 있습니다.';}
+ }
+ if($('ai-tab-start-button'))$('ai-tab-start-button').hidden=!aiCatalog.enabled||!aiCatalog.models.length;
+ if(!enabled&&currentTab==='ai')switchTab('chats',false);
+}
+function switchTab(tab,close=true){
+ if(!['friends','chats','ai','preferences'].includes(tab))return;
+ if(tab==='ai'&&!isAIEnabled()){toast('서버에서 AI 기능이 비활성화되어 있습니다.');return;}
+ if(close&&currentRoom)closeConversation(false);
+ if(tab!=='preferences')previousMainTab=tab;
+ currentTab=tab;
+ $('tab-title').textContent={friends:'친구',chats:'채팅',ai:'AI 대화',preferences:'메뉴 · 설정'}[tab];
+ for(const name of ['friends','chats','ai','preferences'])if($(name+'-panel'))$(name+'-panel').hidden=name!==tab;
+ document.querySelectorAll('.tab-button').forEach(b=>{const active=b.dataset.tab===tab;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));});
+ if($('open-menu-button')){$('open-menu-button').classList.toggle('active',tab==='preferences');$('open-menu-button').setAttribute('aria-pressed',String(tab==='preferences'));}
+ if($('menu-back-button'))$('menu-back-button').hidden=tab!=='preferences';
+ $('list-search').closest('label').hidden=tab==='preferences';
+ $('new-room-button').hidden=tab==='preferences'||tab==='ai';
+ $('list-search').value='';
+ $('list-search').placeholder=tab==='friends'?'이름 또는 아이디 검색':tab==='ai'?'AI 대화 검색':'대화방 · 최근 메시지 검색';
+ $('list-search').setAttribute('aria-label',tab==='friends'?'친구 검색':tab==='ai'?'AI 대화 검색':'채팅 검색');
+ renderFriends();renderRooms();renderAITab();renderSettingsProfile();
+ if(close&&location.search)history.replaceState({tab},'', '/');
+}
+function ontechToggleMenu(){
+ if(!currentUser||$('workspace').hidden)return false;
+ if(currentTab==='preferences'){
+  switchTab(previousMainTab==='ai'&&!isAIEnabled()?'friends':previousMainTab,false);
+  return true;
+ }
+ switchTab('preferences',true);
+ return true;
+}
+window.ontechToggleMenu=ontechToggleMenu;
 function rowProfile(u,me=false){const b=el('button',me?'my-profile-card':'friend-row');b.type='button';b.append(avatarNode(u));const text=el('span','row-text');const name=el('strong','',shownName(u));if(roleLabel(u.role))name.append(el('span','role-tag',roleLabel(u.role)));if(me)name.append(el('span','my-tag','나'));text.append(name,el('small','',u.status_message||'@'+u.username));b.append(text);if(!me&&u.favorite)b.append(el('span','friend-star','★'));b.addEventListener('click',()=>showProfile(u));b.addEventListener('dblclick',()=>{if(!me)openDirect(u).catch(e=>toast(e.message));});return b;}
-function renderFriends(){if(!currentUser)return;$('my-profile').replaceChildren(rowProfile(currentUser,true));const list=$('friend-list');list.replaceChildren();const q=$('list-search').value.trim().toLocaleLowerCase();const aiRows=aiFriends.filter(p=>[p.name,p.description].some(v=>(v||'').toLocaleLowerCase().includes(q)));if(aiRows.length){const label=el('div','section-label');label.append(el('span','','AI 친구'),el('span','',String(aiRows.length)));list.append(label);for(const p of aiRows){const b=el('button','friend-row ai-friend-row');b.type='button';b.disabled=false;b.append(avatarNode({display_name:p.name},'','ai'));const text=el('span','row-text');text.append(el('strong','',p.name),el('small','',p.available?(p.description||'AI 대화'):(p.unavailable_reason||'현재 사용 불가')));b.append(text);if(!p.available)b.classList.add('unavailable');b.addEventListener('click',()=>openAIFriend(p).catch(e=>toast(e.message)));list.append(b);}}const all=friendList.filter(u=>u.id!==currentUser.id&&!u.disabled);const matching=all.filter(u=>[shownName(u),u.username,u.status_message].some(v=>(v||'').toLocaleLowerCase().includes(q)));const cmp=(a,b)=>shownName(a).localeCompare(shownName(b),'ko');const favorite=matching.filter(u=>u.favorite).sort(cmp),others=matching.filter(u=>!u.favorite).sort(cmp);
+function renderFriends(){if(!currentUser)return;$('my-profile').replaceChildren(rowProfile(currentUser,true));const list=$('friend-list');list.replaceChildren();const q=$('list-search').value.trim().toLocaleLowerCase();const all=friendList.filter(u=>u.id!==currentUser.id&&!u.disabled);const matching=all.filter(u=>[shownName(u),u.username,u.status_message].some(v=>(v||'').toLocaleLowerCase().includes(q)));const cmp=(a,b)=>shownName(a).localeCompare(shownName(b),'ko');const favorite=matching.filter(u=>u.favorite).sort(cmp),others=matching.filter(u=>!u.favorite).sort(cmp);
  const section=(title,rows)=>{if(!rows.length)return;const label=el('div','section-label');label.append(el('span','',title),el('span','',String(rows.length)));list.append(label);rows.forEach(u=>list.append(rowProfile(u)));};
  section('즐겨찾기',favorite);section(q?'검색 결과':'친구',others);if(!matching.length)list.append(el('p','list-empty',q?'검색된 친구가 없습니다.':'등록된 친구가 없습니다.\n관리자가 사용자를 추가하면 여기에 표시됩니다.'));
 }
@@ -64,10 +99,35 @@ function attachRoomLongPress(button,room){
  button.addEventListener('pointermove',e=>{if(Math.abs(e.clientX-startX)>12||Math.abs(e.clientY-startY)>12)cancel();});
  for(const name of ['pointerup','pointercancel','pointerleave','contextmenu'])button.addEventListener(name,cancel);
 }
-function renderRooms(){const list=$('room-list');list.replaceChildren();const q=currentTab==='chats'?$('list-search').value.trim().toLocaleLowerCase():'';const rows=roomList.filter(r=>[r.name,r.last_message,r.peer?.username].some(v=>(v||'').toLocaleLowerCase().includes(q)));$('chat-count').textContent=String(roomList.length);
- for(const room of rows){const b=el('button','room-button'+(currentRoom?.id===room.id?' active':''));b.type='button';b.setAttribute('aria-label',room.name+(room.unread?' · 읽지 않은 메시지 '+room.unread+'개':''));const avatarKind=room.kind==='auth'?'auth':room.kind==='chat'?'group':room.kind==='ai'?'ai':'';b.append(avatarNode(room.peer||{display_name:room.name},'',avatarKind));const text=el('span','row-text');const title=el('b','',room.name);if(room.kind==='ai')title.append(el('span','ai-room-badge','AI'));if(room.pinned)title.append(el('span','room-pin','  ⌖'));const emptyText=room.kind==='auth'?'나에게만 보이는 수신 메일':room.kind==='ai'?'AI에게 질문해 보세요':'대화를 시작해 보세요';text.append(title,el('small','',room.last_message||emptyText));const side=el('span','room-side');side.append(el('time','room-time',roomTime(room.updated_at||room.created_at)));if(room.unread)side.append(el('span','unread',room.unread>99?'99+':String(room.unread)));b.append(text,side);attachRoomLongPress(b,room);b.addEventListener('click',()=>{if(b.dataset.longPressed==='1'){b.dataset.longPressed='0';return;}selectRoom(room).catch(e=>toast(e.message));});b.addEventListener('contextmenu',e=>{e.preventDefault();if(b.dataset.longPressed!=='1')showRoomActions(room);});list.append(b);}
+function renderRoomItem(room){
+ const b=el('button','room-button'+(currentRoom?.id===room.id?' active':''));b.type='button';b.setAttribute('aria-label',room.name+(room.unread?' · 읽지 않은 메시지 '+room.unread+'개':''));const avatarKind=room.kind==='auth'?'auth':room.kind==='chat'?'group':room.kind==='ai'?'ai':'';b.append(avatarNode(room.peer||{display_name:room.name},'',avatarKind));const text=el('span','row-text');const title=el('b','',room.name);if(room.kind==='ai')title.append(el('span','ai-room-badge','AI'));if(room.pinned)title.append(el('span','room-pin','  ⌖'));const emptyText=room.kind==='auth'?'나에게만 보이는 수신 메일':room.kind==='ai'?'AI에게 질문해 보세요':'대화를 시작해 보세요';text.append(title,el('small','',room.last_message||emptyText));const side=el('span','room-side');side.append(el('time','room-time',roomTime(room.updated_at||room.created_at)));if(room.unread)side.append(el('span','unread',room.unread>99?'99+':String(room.unread)));b.append(text,side);attachRoomLongPress(b,room);b.addEventListener('click',()=>{if(b.dataset.longPressed==='1'){b.dataset.longPressed='0';return;}selectRoom(room).catch(e=>toast(e.message));});b.addEventListener('contextmenu',e=>{e.preventDefault();if(b.dataset.longPressed!=='1')showRoomActions(room);});return b;
+}
+function renderRooms(){const list=$('room-list');list.replaceChildren();const q=currentTab==='chats'?$('list-search').value.trim().toLocaleLowerCase():'';const nonAI=roomList.filter(r=>r.kind!=='ai');const rows=nonAI.filter(r=>[r.name,r.last_message,r.peer?.username].some(v=>(v||'').toLocaleLowerCase().includes(q)));$('chat-count').textContent=String(nonAI.length);
+ for(const room of rows)list.append(renderRoomItem(room));
  if(!rows.length)list.append(el('p','list-empty',q?'검색된 대화가 없습니다.':'친구를 선택해 새로운 대화를 시작하세요.'));
- const total=roomList.reduce((n,r)=>n+(r.unread||0),0);$('total-unread').hidden=!total;$('total-unread').textContent=total>99?'99+':String(total);
+ const total=nonAI.reduce((n,r)=>n+(r.unread||0),0);$('total-unread').hidden=!total;$('total-unread').textContent=total>99?'99+':String(total);
+ renderAITab();
+}
+function renderAITab(){
+ const friendsBox=$('ai-tab-friends'),list=$('ai-room-list');
+ if(!friendsBox||!list||!currentUser)return;
+ friendsBox.replaceChildren();list.replaceChildren();
+ const q=currentTab==='ai'?$('list-search').value.trim().toLocaleLowerCase():'';
+ const aiRows=aiFriends.filter(p=>[p.name,p.description].some(v=>(v||'').toLocaleLowerCase().includes(q)));
+ if(aiRows.length){
+  const label=el('div','section-label');label.append(el('span','','AI 친구'),el('span','',String(aiRows.length)));friendsBox.append(label);
+  for(const p of aiRows){
+   const b=el('button','friend-row ai-friend-row');b.type='button';b.append(avatarNode({display_name:p.name},'','ai'));
+   const text=el('span','row-text');text.append(el('strong','',p.name),el('small','',p.available?(p.description||'AI 대화'):(p.unavailable_reason||'현재 사용 불가')));
+   b.append(text);if(!p.available)b.classList.add('unavailable');
+   b.addEventListener('click',()=>openAIFriend(p).catch(e=>toast(e.message)));
+   friendsBox.append(b);
+  }
+ }
+ const rooms=roomList.filter(r=>r.kind==='ai'&&[r.name,r.last_message].some(v=>(v||'').toLocaleLowerCase().includes(q)));
+ if($('ai-chat-count'))$('ai-chat-count').textContent=String(roomList.filter(r=>r.kind==='ai').length);
+ for(const room of rooms)list.append(renderRoomItem(room));
+ if(!rooms.length&&!aiRows.length)list.append(el('p','list-empty',q?'검색된 AI 대화가 없습니다.':'위 버튼으로 새 AI 대화를 시작해 보세요.'));
 }
 async function selectRoom(room,navigate=true){if(!room||!currentUser)return;if(currentRoom)drafts.set(currentRoom.id,$('message-text').value);if(currentRoom?.id!==room.id){displayedMessages=[];lastReadSent=0;loadingSerial++;clearTimeout(aiPollTimer);clearTimeout(agentPollTimer);aiPollTimer=agentPollTimer=null;activeAIRequest=activeAgentJob=null;}
  if(typeof resetAutoHelp==='function')resetAutoHelp();currentRoom=room;$('message-text').value=drafts.get(room.id)||'';sizeComposer();$('workspace').classList.add('chat-open');$('chat-welcome').hidden=true;document.querySelector('.chat-header').hidden=false;$('messages').hidden=false;$('new-message-jump').hidden=true;updateChatHeader();renderRooms();if(typeof renderComposerAttachments==='function')renderComposerAttachments();
@@ -151,7 +211,7 @@ const aiEffortLabel=v=>v==='provider_default'?'제공자 기본값':v;
 function fillAIEfforts(select,model,value){select.replaceChildren();for(const v of model?.efforts||[]){const o=el('option','',aiEffortLabel(v));o.value=v;select.append(o);}const fallback=model?.default_effort&&model.efforts?.includes(model.default_effort)?model.default_effort:'provider_default';select.value=model?.efforts?.includes(value)?value:fallback;}
 async function refreshAICatalog(){
  try{aiCatalog=await api('/ai/catalog');}catch(e){aiCatalog={enabled:false,default_model_id:'',models:[]};if(e.status===401)throw e;}
- $('ai-start-button').hidden=!aiCatalog.enabled||!aiCatalog.models.length;if(currentRoom?.kind==='ai'){updateChatHeader();updateAIComposer();}
+ $('ai-start-button').hidden=true;syncAITabAvailability();renderAITab();if(currentRoom?.kind==='ai'){updateChatHeader();updateAIComposer();}
 }
 function renderAIControls(){
  if(currentRoom?.kind!=='ai')return;renderAIRequestState();updateAIComposer();
@@ -179,9 +239,18 @@ async function pollAIRequest(roomID,requestID,epoch){
  if(epoch!==messengerEpoch||currentRoom?.id!==roomID||currentRoom.kind!=='ai')return;try{const q=await api(`/rooms/${roomID}/ai/requests/${requestID}`);if(epoch!==messengerEpoch||currentRoom?.id!==roomID||activeAIRequest?.id!==requestID)return;trackAIRequest(q);if(!['queued','running'].includes(q.status)){await Promise.all([reloadMessages(true),refreshRooms()]);}}catch(e){if(activeAIRequest?.id!==requestID)return;if(e.status===404){trackAIRequest(null);await refreshRooms();return;}if(currentRoom?.id===roomID){$('ai-request-status').textContent='상태 확인 재시도 중 · '+e.message;aiPollTimer=setTimeout(()=>pollAIRequest(roomID,requestID,epoch),1600);}}
 }
 function showNewAI(){
- if(!aiCatalog.enabled||!aiCatalog.models.length){toast('관리자가 사용할 AI 모델을 먼저 설정해야 합니다.');return;}const body=dialog('AI 대화 시작'),form=el('form'),nameLabel=el('label','','대화 이름 · 선택'),name=el('input');name.maxLength=80;name.placeholder='예: 개발 도움';nameLabel.append(name);const modelLabel=el('label','','모델'),model=el('select'),effortLabel=el('label','','추론'),effort=el('select');for(const m of aiCatalog.models){const o=el('option','',m.name+' · '+m.provider_name);o.value=m.id;model.append(o);}model.value=aiCatalog.default_model_id&&aiModel(aiCatalog.default_model_id)?aiCatalog.default_model_id:aiCatalog.models[0].id;const sync=()=>fillAIEfforts(effort,aiModel(model.value),aiModel(model.value)?.default_effort);sync();model.addEventListener('change',sync);modelLabel.append(model);effortLabel.append(effort);const submit=el('button','primary wide','AI 대화 시작');submit.type='submit';form.append(nameLabel,modelLabel,effortLabel);addFormError(form);form.append(submit);form.addEventListener('submit',async e=>{e.preventDefault();submit.disabled=true;try{const out=await api('/rooms/ai','POST',{name:name.value.trim(),model_id:model.value,effort:effort.value});$('dialog').close();await refreshRooms();switchTab('chats',false);const room=roomList.find(r=>r.id===out.id);if(room)await selectRoom(room);}catch(err){formError(form,err.message);}finally{submit.disabled=false;}});body.append(form);
+ if(!aiCatalog.enabled||!aiCatalog.models.length){toast('관리자가 사용할 AI 모델을 먼저 설정해야 합니다.');return;}const body=dialog('AI 대화 시작'),form=el('form'),nameLabel=el('label','','대화 이름 · 선택'),name=el('input');name.maxLength=80;name.placeholder='예: 개발 도움';nameLabel.append(name);const modelLabel=el('label','','모델'),model=el('select'),effortLabel=el('label','','추론'),effort=el('select');for(const m of aiCatalog.models){const o=el('option','',m.name+' · '+m.provider_name);o.value=m.id;model.append(o);}model.value=aiCatalog.default_model_id&&aiModel(aiCatalog.default_model_id)?aiCatalog.default_model_id:aiCatalog.models[0].id;const sync=()=>fillAIEfforts(effort,aiModel(model.value),aiModel(model.value)?.default_effort);sync();model.addEventListener('change',sync);modelLabel.append(model);effortLabel.append(effort);const submit=el('button','primary wide','AI 대화 시작');submit.type='submit';form.append(nameLabel,modelLabel,effortLabel);addFormError(form);form.append(submit);form.addEventListener('submit',async e=>{e.preventDefault();submit.disabled=true;try{const out=await api('/rooms/ai','POST',{name:name.value.trim(),model_id:model.value,effort:effort.value});$('dialog').close();await refreshRooms();switchTab(isAIEnabled()?'ai':'chats',false);const room=roomList.find(r=>r.id===out.id);if(room)await selectRoom(room);}catch(err){formError(form,err.message);}finally{submit.disabled=false;}});body.append(form);
 }
 $('ai-start-button').addEventListener('click',showNewAI);
+$('ai-tab-start-button')?.addEventListener('click',showNewAI);
+$('open-menu-button')?.addEventListener('click',()=>ontechToggleMenu());
+$('menu-back-button')?.addEventListener('click',()=>{switchTab(previousMainTab==='ai'&&!isAIEnabled()?'friends':previousMainTab,false);});
+$('native-gps-alert-button')?.addEventListener('click',()=>nativeFeature('history-notification-settings'));
+$('native-push-info-button')?.addEventListener('click',()=>nativeFeature('push-info'));
+$('native-push-refresh-button')?.addEventListener('click',()=>nativeFeature('push-refresh'));
+$('native-reload-button')?.addEventListener('click',()=>nativeFeature('reload-web'));
+$('native-conn-diag-button')?.addEventListener('click',()=>nativeFeature('connection-diagnostics'));
+$('native-startup-diag-button')?.addEventListener('click',()=>nativeFeature('startup-diagnostics'));
 $('ai-stop-button').addEventListener('click',async()=>{const activity=currentAIActivity(),room=currentRoom;if(!activity||!room)return;const q=activity.value;try{if(activity.kind==='agent'){if(!['queued','planning','running'].includes(q.status))return;trackAgentJob(await api('/agent/jobs/'+encodeURIComponent(q.id)+'/cancel','POST',{}));}else{if(!['queued','running'].includes(q.status))return;trackAIRequest(await api(`/rooms/${room.id}/ai/requests/${q.id}/cancel`,'POST',{}));}await refreshRooms();}catch(e){toast(e.message);}});
 $('ai-retry-button').addEventListener('click',async()=>{const activity=currentAIActivity(),room=currentRoom;if(!activity||!room)return;const q=activity.value;try{if(activity.kind==='agent')trackAgentJob(await api('/agent/jobs/'+encodeURIComponent(q.id)+'/retry','POST',{client_id:crypto.randomUUID()}));else trackAIRequest(await api(`/rooms/${room.id}/ai/requests/${q.id}/retry`,'POST',{client_id:crypto.randomUUID()}));}catch(e){toast(e.message);}});
 
@@ -196,9 +265,9 @@ async function pollAgentJob(roomID,jobID,epoch){
 }
 
 $('message-text').addEventListener('input',sizeComposer);
-$('list-search').addEventListener('input',()=>currentTab==='friends'?renderFriends():renderRooms());$('search-clear').addEventListener('click',()=>{$('list-search').value='';$('list-search').dispatchEvent(new Event('input'));$('list-search').focus();});
+$('list-search').addEventListener('input',()=>currentTab==='friends'?renderFriends():currentTab==='ai'?renderAITab():renderRooms());$('search-clear').addEventListener('click',()=>{$('list-search').value='';$('list-search').dispatchEvent(new Event('input'));$('list-search').focus();});
 for(const b of document.querySelectorAll('.tab-button'))b.addEventListener('click',()=>switchTab(b.dataset.tab));
-$('chat-back').addEventListener('click',()=>{closeConversation();switchTab('chats',false);});$('welcome-friends').addEventListener('click',()=>{switchTab('friends');$('list-search').focus();});$('edit-profile-button').addEventListener('click',()=>editProfile().catch(e=>toast(e.message)));$('auth-open-button').addEventListener('click',()=>{const r=roomList.find(r=>r.kind==='auth');if(r)selectRoom(r).catch(e=>toast(e.message));});$('chat-peer').addEventListener('click',()=>{if(currentRoom?.kind==='direct'&&currentRoom.peer)showProfile(currentRoom.peer);});$('pin-room').addEventListener('click',async()=>{if(!currentRoom)return;try{await api(`/rooms/${currentRoom.id}/preference`,'PATCH',{pinned:!currentRoom.pinned});await refreshRooms();}catch(e){toast(e.message);}});
+$('chat-back').addEventListener('click',()=>{const wasAI=currentRoom?.kind==='ai';closeConversation();switchTab(wasAI&&isAIEnabled()?'ai':'chats',false);});$('welcome-friends').addEventListener('click',()=>{switchTab('friends');$('list-search').focus();});$('edit-profile-button').addEventListener('click',()=>editProfile().catch(e=>toast(e.message)));$('auth-open-button').addEventListener('click',()=>{const r=roomList.find(r=>r.kind==='auth');if(r)selectRoom(r).catch(e=>toast(e.message));});$('chat-peer').addEventListener('click',()=>{if(currentRoom?.kind==='direct'&&currentRoom.peer)showProfile(currentRoom.peer);});$('pin-room').addEventListener('click',async()=>{if(!currentRoom)return;try{await api(`/rooms/${currentRoom.id}/preference`,'PATCH',{pinned:!currentRoom.pinned});await refreshRooms();}catch(e){toast(e.message);}});
 // Replace only this UI button's legacy handler; all server settings helpers stay unchanged.
 const oldNew=$('new-room-button'),newNew=oldNew.cloneNode(true);oldNew.replaceWith(newNew);newNew.addEventListener('click',showNewGroup);
 $('messages').addEventListener('scroll',()=>{if($('messages').scrollHeight-$('messages').scrollTop-$('messages').clientHeight<100){$('new-message-jump').hidden=true;markVisibleRead();}},{passive:true});$('new-message-jump').addEventListener('click',()=>{$('messages').scrollTop=$('messages').scrollHeight;markVisibleRead();});

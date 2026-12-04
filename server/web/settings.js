@@ -76,20 +76,25 @@ async function showSettings(initialTab = 'general') {
  },'primary');
  updatesCheck.id='github-update-check';updatesPanel.append(updatesStatus,updatesCheck,updatesFiles,el('p','subtle','서버를 설치한 PC에서 설치 프로그램을 실행하세요. 모바일 앱의 업데이트 확인은 GitHub APK를 다운로드하고 검증한 뒤 Android 설치 화면을 엽니다.'));
 
- const aiState=s.ai||{}, aiPanel=section('ai','AI 대화','모델과 추론 강도만 선택합니다. 작업공간·격리·동시성은 서버가 자동 관리합니다.');
- const aiTop=el('div','settings-grid');aiPanel.append(aiTop);check(aiTop,'ai-enabled','AI 대화 사용',aiState.enabled,'저장 후 적용하면 AI 친구에서 바로 사용할 수 있습니다.');
- const defaultModel=field(aiTop,'ai-default-model','기본 모델','select','AI 친구를 처음 열 때 사용할 모델입니다.');
+ const aiState=s.ai||{}, aiPanel=section('ai','AI 대화','사용할 AI를 켜고 기본 모델만 고르면 됩니다.');
+ const aiTop=el('div','settings-ai-top');aiPanel.append(aiTop);
+ check(aiTop,'ai-enabled','AI 대화 사용',aiState.enabled);
+ const defaultModel=field(aiTop,'ai-default-model','기본 모델','select');
  const aiProvidersBox=el('div','settings-ai-list');aiPanel.append(aiProvidersBox);
  let aiProviderRows=[],aiModelRows=[],aiTestLocal,aiTestLive;
  const unique=v=>[...new Set((v||[]).filter(Boolean))];
  const rowInput=(parent,label,type,value)=>{const l=el('label','settings-field',label),x=el('input');x.type=type;x.value=value??'';l.append(x);parent.append(l);return x;};
- const providerTitle=t=>t==='claude_cli'?'Claude Code':t==='codex_cli'?'Codex':t==='openai_compatible'?'OpenAI 호환 API':t;
- function refreshDefaultModels(){
-  const current=defaultModel.value||aiState.default_model_id||'';defaultModel.replaceChildren();
-  for(const row of aiModelRows.filter(x=>x.enabled.checked&&x.providerRow?.enabled.checked&&x.model.value.trim()))option(defaultModel,row.id,row.label.textContent+' · '+row.model.value.trim());
-  if([...defaultModel.options].some(o=>o.value===current))defaultModel.value=current;
-  else if(defaultModel.options.length)defaultModel.value=defaultModel.options[0].value;
- }
+ const providerMeta={
+  antigravity_cli:{id:'antigravity-cli',title:'Antigravity',hint:'로컬 agy 로그인',exe:'agy',defaultModel:'gemini-4-neon-high',defaultName:'Antigravity',defaultEffort:'provider_default',efforts:['low','medium','high','xhigh','max']},
+  codex_cli:{id:'codex-cli',title:'Codex',hint:'서버 Codex 로그인',exe:'codex',defaultModel:'gpt-6-astra',defaultName:'Codex',defaultEffort:'medium',efforts:['low','medium','high','xhigh','max','ultra']},
+  claude_cli:{id:'claude-cli',title:'Claude Code',hint:'로컬 Claude 로그인',exe:'claude',defaultModel:'sonnet',defaultName:'Claude Code',defaultEffort:'high',efforts:['low','medium','high','xhigh','max']},
+  openai_compatible:{id:'openai',title:'OpenAI API',hint:'API 키 연결',exe:'',base:'https://api.openai.com/v1',defaultModel:'gpt-4.1',defaultName:'OpenAI API',defaultEffort:'provider_default',efforts:['low','medium','high']}
+ };
+ const providerTitle=t=>providerMeta[t]?.title||t;
+ const defaultCLIExecutable=t=>providerMeta[t]?.exe||'';
+ const antigravityModels=['gemini-4-neon-high','gemini-4-neon-medium','gemini-4-neon-low','gemini-4-carbon-medium','gemini-4-hydrogen-high','gemini-4-hydrogen-medium','gemini-4-hydrogen-low','claude-opus-5-5-high','claude-sonnet-5-5-high'];
+ const openAIModels=['gpt-4.1','gpt-4.1-mini','gpt-5','gpt-5-mini','o4-mini'];
+ const openAIModelList=el('datalist');openAIModelList.id='openai-model-presets';for(const m of openAIModels)option(openAIModelList,m,m);aiPanel.append(openAIModelList);
  const codexModelEfforts={
   'gpt-6-astra':['low','medium','high','xhigh','max','ultra'],
   'gpt-6-sol':['low','medium','high','xhigh','max','ultra'],
@@ -100,50 +105,87 @@ async function showSettings(initialTab = 'general') {
   'gpt-5.5':['low','medium','high','xhigh']
  };
  const codexDefaultEffort={'gpt-6-astra':'medium','gpt-6-sol':'medium','gpt-6-luna':'medium','gpt-5.6-sol':'low','gpt-5.6-terra':'medium','gpt-5.6-luna':'medium','gpt-5.5':'medium'};
+ function refreshDefaultModels(){
+  const current=defaultModel.value||aiState.default_model_id||'';defaultModel.replaceChildren();
+  for(const row of aiModelRows.filter(x=>x.enabled.checked&&x.providerRow?.enabled.checked&&x.model.value.trim()))option(defaultModel,row.id,providerTitle(row.providerRow.type)+' · '+row.model.value.trim());
+  if(!defaultModel.options.length)option(defaultModel,'','먼저 아래에서 AI 연결을 켜세요');
+  else if([...defaultModel.options].some(o=>o.value===current))defaultModel.value=current;
+  else defaultModel.value=defaultModel.options[0].value;
+ }
+ function syncRemoveButtons(providerRow){
+  const list=aiModelRows.filter(x=>x.providerID===providerRow.id);
+  for(const r of list){if(r.remove)r.remove.hidden=list.length<=1;}
+ }
  function modelField(parent,providerRow,value){
-  const presets=providerRow.type==='claude_cli'?['sonnet','opus','fable']:providerRow.type==='codex_cli'?Object.keys(codexModelEfforts):[];
-  if(!presets.length)return rowInput(parent,'모델','text',value||'');
+  const presets=providerRow.type==='antigravity_cli'?antigravityModels:providerRow.type==='claude_cli'?['sonnet','opus','fable']:providerRow.type==='codex_cli'?Object.keys(codexModelEfforts):[];
+  if(!presets.length){
+   const x=rowInput(parent,'모델','text',value||'');x.placeholder='gpt-4.1';x.setAttribute('list',openAIModelList.id);return x;
+  }
   const l=el('label','settings-field','모델'),x=el('select');for(const name of unique([value,...presets]))if(name)option(x,name,name);x.value=value||presets[0];l.append(x);parent.append(l);return x;
  }
  function addSimpleModel(providerRow,v={}){
-  const card=el('div','settings-ai-model-simple'),head=el('div','settings-rule-head'),enabled=el('input');enabled.type='checkbox';enabled.checked=v.enabled!==false;
-  const label=el('strong','',v.name||v.model||'모델');head.append(enabled,label);card.append(head);
-  const grid=el('div','settings-grid');card.append(grid);const model=modelField(grid,providerRow,v.model||'');if(model.tagName==='INPUT')model.placeholder='실제 모델 이름';
+  const card=el('div','settings-ai-model-row'),enabled=el('input');enabled.type='checkbox';enabled.checked=v.enabled!==false;enabled.hidden=true;
+  const grid=el('div','settings-ai-model-grid');card.append(enabled,grid);
+  const model=modelField(grid,providerRow,v.model||'');
   const effortLabel=el('label','settings-field','추론 강도'),effort=el('select');effortLabel.append(effort);grid.append(effortLabel);
   let supported=[],allowed=[],row=null;
   const syncEfforts=()=>{
-   const presets=providerRow.type==='claude_cli'?['low','medium','high','xhigh','max']:providerRow.type==='codex_cli'?(codexModelEfforts[model.value]||[]):[];
+   const presets=providerRow.type==='codex_cli'?(codexModelEfforts[model.value]||providerMeta.codex_cli.efforts):(providerMeta[providerRow.type]?.efforts||[]);
    supported=unique([...(v.supported_efforts||[]),...presets]);allowed=unique([...(v.allowed_efforts||[]),...supported]);
-   const efforts=unique(['provider_default',...allowed]),previous=effort.value||v.default_effort||'',providerDefault=providerRow.type==='codex_cli'?(codexDefaultEffort[model.value]||'medium'):'provider_default';
+   const efforts=unique(['provider_default',...allowed]),previous=effort.value||v.default_effort||'',providerDefault=providerRow.type==='codex_cli'?(codexDefaultEffort[model.value]||'medium'):(providerMeta[providerRow.type]?.defaultEffort||'provider_default');
    effort.replaceChildren();for(const e of efforts)option(effort,e,e==='provider_default'?'기본':e);
    effort.value=efforts.includes(previous)?previous:(efforts.includes(providerDefault)?providerDefault:'provider_default');
    if(row){row.allowed=allowed;row.supported=supported;}
   };
-  const remove=action('모델 제거',()=>{aiModelRows=aiModelRows.filter(x=>x.card!==card);card.remove();refreshDefaultModels();},'text-button danger');card.append(remove);
+  const remove=action('삭제',()=>{aiModelRows=aiModelRows.filter(x=>x.card!==card);card.remove();syncRemoveButtons(providerRow);refreshDefaultModels();},'text-button danger settings-ai-del');
+  grid.append(remove);
   const id=v.id||providerRow.id+'-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,6);
-  row={card,id,providerID:providerRow.id,providerRow,label,model,enabled,effort,name:v.name||'',allowed,supported,source:v.capability_source||'provider',checked:v.capability_checked_at||Math.floor(Date.now()/1000)};
-  const modelChanged=()=>{syncEfforts();if(!row.name)label.textContent=model.value.trim()||'모델';refreshDefaultModels();};syncEfforts();aiModelRows.push(row);enabled.addEventListener('change',refreshDefaultModels);model.addEventListener('input',modelChanged);model.addEventListener('change',modelChanged);providerRow.models.append(card);refreshDefaultModels();
- } for(const p of aiState.providers||[]){
-  const card=el('section','settings-ai-card'),head=el('div','settings-rule-head'),enabled=el('input');enabled.type='checkbox';enabled.checked=!!p.enabled;
-  head.append(enabled,el('strong','',p.name||providerTitle(p.type)));card.append(head);
-  const info=el('p','subtle',p.type==='claude_cli'?'Claude Code 로그인 계정을 사용합니다. 일반 대화와 작업 요청을 자동 구분합니다.':p.type==='codex_cli'?'서버 실행 계정의 Codex 로그인을 사용합니다. 일반 대화와 작업 요청을 자동 구분합니다.':'API 키가 필요한 HTTP 모델 연결입니다.');card.append(info);
-  const providerRow={id:p.id,type:p.type,source:p,enabled,card,models:el('div','settings-ai-model-list'),key:null,clear:null,base:null};
-  if(p.type==='claude_cli'||p.type==='codex_cli'){
-   const details=el('details'),grid=el('div','settings-grid');details.append(el('summary','','CLI 실행 경로 · 자동 탐색 실패 시 지정'));
-   providerRow.executable=rowInput(grid,'서버 PC의 CLI 실행 파일 경로','text',p.executable||'');providerRow.executable.placeholder=p.type==='codex_cli'?'codex':'claude';
-   details.append(grid,el('p','subtle','비워 두면 자동 탐색합니다. PowerShell의 Get-Command 결과에서 실제 경로를 입력할 수도 있습니다. 로그인은 서버 실행 계정 기준입니다.'));card.append(details);
-  }
-  if(p.type==='openai_compatible'){
-   const grid=el('div','settings-grid');providerRow.base=rowInput(grid,'API 주소','text',p.base_url||'https://api.openai.com/v1');providerRow.key=rowInput(grid,'API 키 · 새 값만','password','');providerRow.key.autocomplete='new-password';
-   providerRow.clear=el('input');providerRow.clear.type='checkbox';const clearLabel=el('label','settings-check');clearLabel.append(providerRow.clear,el('span','',p.has_api_key?'저장된 API 키 삭제 · 현재 키 있음':'저장된 API 키 삭제'));grid.append(clearLabel);card.append(grid);
-  }
-  card.append(providerRow.models);const add=action('＋ 모델 추가',()=>addSimpleModel(providerRow,{enabled:true,default_effort:'provider_default'}),'secondary');card.append(add);aiProvidersBox.append(card);aiProviderRows.push(providerRow);enabled.addEventListener('change',refreshDefaultModels);
-  const savedModels=(aiState.models||[]).filter(x=>x.provider_id===p.id);if(savedModels.length){for(const m of savedModels)addSimpleModel(providerRow,m);}else if(p.type==='claude_cli')addSimpleModel(providerRow,{id:p.id+'-sonnet',name:'Claude Sonnet',model:'sonnet',enabled:true,default_effort:'high',allowed_efforts:['low','medium','high','xhigh','max'],supported_efforts:['low','medium','high','xhigh','max'],capability_source:'provider'});else if(p.type==='codex_cli')addSimpleModel(providerRow,{id:p.id+'-gpt-6-astra',name:'GPT-6-Astra',model:'gpt-6-astra',enabled:true,default_effort:'medium',allowed_efforts:codexModelEfforts['gpt-6-astra'],supported_efforts:codexModelEfforts['gpt-6-astra'],capability_source:'codex_cache'});
+  row={card,id,providerID:providerRow.id,providerRow,model,enabled,effort,remove,name:v.name||'',allowed,supported,source:v.capability_source||'provider',checked:v.capability_checked_at||Math.floor(Date.now()/1000)};
+  const modelChanged=()=>{syncEfforts();refreshDefaultModels();};syncEfforts();aiModelRows.push(row);model.addEventListener('input',modelChanged);model.addEventListener('change',modelChanged);providerRow.models.append(card);syncRemoveButtons(providerRow);refreshDefaultModels();
  }
- if(!(aiState.providers||[]).length)aiProvidersBox.append(el('p','settings-warning','AI 연결이 없습니다. 서버 기본 설정을 확인하세요.'));
+ const builtInOrder=['antigravity_cli','codex_cli','claude_cli','openai_compatible'];
+ const savedProviders=Array.isArray(aiState.providers)?aiState.providers:[];
+ const usedProviderIDs=new Set(),orderedProviders=[];
+ for(const type of builtInOrder){
+  const meta=providerMeta[type];
+  const existing=savedProviders.find(x=>x.type===type)||savedProviders.find(x=>x.id===meta.id);
+  if(existing){orderedProviders.push(existing);usedProviderIDs.add(existing.id);}
+  else orderedProviders.push({id:meta.id,name:meta.title,type,enabled:false,timeout_seconds:type==='openai_compatible'?120:180,concurrency:type==='openai_compatible'?2:1,base_url:meta.base||'',executable:meta.exe||'',has_api_key:false});
+ }
+ for(const extra of savedProviders)if(!usedProviderIDs.has(extra.id))orderedProviders.push(extra);
+ for(const p of orderedProviders){
+  const meta=providerMeta[p.type]||{title:p.name||p.type,hint:'',exe:''};
+  const card=el('section','settings-ai-card'+(p.enabled?' is-enabled':''));
+  const head=el('label','settings-ai-card-head'),enabled=el('input');enabled.type='checkbox';enabled.checked=!!p.enabled;
+  const titleWrap=el('div','settings-ai-card-title');titleWrap.append(el('strong','',providerTitle(p.type)),el('span','subtle',meta.hint));
+  const pill=el('span','settings-ai-pill',p.enabled?'사용 중':'꺼짐');
+  head.append(enabled,titleWrap,pill);card.append(head);
+  const body=el('div','settings-ai-card-body');card.append(body);
+  const providerRow={id:p.id,type:p.type,source:p,enabled,card,models:el('div','settings-ai-model-list'),key:null,clear:null,base:null,executable:null};
+  if(p.type==='openai_compatible'){
+   providerRow.key=rowInput(body,p.has_api_key?'API 키 (저장됨 · 바꿀 때만 입력)':'API 키','password','');
+   providerRow.key.placeholder=p.has_api_key?'저장된 키 유지':'sk-...';providerRow.key.autocomplete='new-password';
+  }
+  body.append(providerRow.models);
+  const foot=el('div','settings-ai-card-foot');
+  const add=action('+ 모델 추가',()=>addSimpleModel(providerRow,{enabled:true,model:meta.defaultModel||'',default_effort:meta.defaultEffort||'provider_default'}),'text-button');
+  foot.append(add);body.append(foot);
+  const adv=el('details','settings-ai-adv');adv.append(el('summary','','고급 설정'));
+  if(p.type==='openai_compatible'){
+   providerRow.base=rowInput(adv,'API 주소','text',p.base_url||'https://api.openai.com/v1');
+   providerRow.clear=el('input');providerRow.clear.type='checkbox';const clearLabel=el('label','settings-check');clearLabel.append(providerRow.clear,el('span','',p.has_api_key?'저장된 API 키 삭제':'저장된 API 키 삭제 (현재 키 없음)'));adv.append(clearLabel);
+  }else{
+   providerRow.executable=rowInput(adv,'CLI 실행 경로 (비우면 자동 탐색)','text',p.executable||'');providerRow.executable.placeholder=defaultCLIExecutable(p.type);
+  }
+  body.append(adv);
+  aiProvidersBox.append(card);aiProviderRows.push(providerRow);
+  enabled.addEventListener('change',()=>{card.classList.toggle('is-enabled',enabled.checked);pill.textContent=enabled.checked?'사용 중':'꺼짐';refreshDefaultModels();});
+  const savedModels=(aiState.models||[]).filter(x=>x.provider_id===p.id);
+  if(savedModels.length){for(const m of savedModels)addSimpleModel(providerRow,m);}
+  else if(meta.defaultModel){addSimpleModel(providerRow,{id:p.id+'-'+meta.defaultModel.replace(/[^A-Za-z0-9._-]/g,'-'),name:meta.defaultName+' '+meta.defaultModel,model:meta.defaultModel,enabled:true,default_effort:meta.defaultEffort||'provider_default',allowed_efforts:meta.efforts||[],supported_efforts:meta.efforts||[],capability_source:'provider'});}
+ }
  refreshDefaultModels();if(aiState.default_model_id&&[...defaultModel.options].some(o=>o.value===aiState.default_model_id))defaultModel.value=aiState.default_model_id;
- aiPanel.append(el('p','settings-session-note','서버 Agent는 별도 설정이 없습니다. AI 대화를 열면 사용자별 작업공간과 AGENT.md / AGENTS.md / CLAUDE.md를 자동 생성하며 실제 접근 권한은 서버가 검사합니다.'));
- const aiTestStatus=el('p','settings-session-note','연결 테스트를 실행하지 않았습니다.'),aiTestControls=el('div','settings-controls');aiTestLocal=action('설정 확인',()=>performAITest(false),'secondary');aiTestLive=action('실제 모델 테스트',()=>performAITest(true),'secondary');aiTestControls.append(aiTestLocal,aiTestLive);aiPanel.append(aiTestStatus,aiTestControls);
+ const aiTestStatus=el('p','settings-session-note','연결 확인 전'),aiTestControls=el('div','settings-controls');aiTestLocal=action('설정 확인',()=>performAITest(false),'secondary');aiTestLive=action('실제 모델 테스트',()=>performAITest(true),'secondary');aiTestControls.append(aiTestLocal,aiTestLive);aiPanel.append(aiTestStatus,aiTestControls);
 
  const mail = section('mail', '네이버 메일', '제목 필터 → 수신 사용자 선택 → 저장 후 적용 → 메일 수집 테스트');
  check(mail, 'mail-enabled', '조건 일치 메일 자동 전달 켜기', s.mail.enabled, '체크 후 저장 후 적용해야 백그라운드 수집이 시작됩니다.');
@@ -188,7 +230,6 @@ async function showSettings(initialTab = 'general') {
  const collectRemoteControl=()=>({enabled:refs['rc-enabled'].checked,host:refs['rc-host'].value.trim(),port:Number(refs['rc-port'].value),username:refs['rc-user'].value.trim(),password:refs['rc-password'].value,clear_password:refs['rc-clear'].checked,plugins_dir:refs['rc-plugins'].value.trim()});
  const rcTest=action('MCP 연결 확인',async()=>{rcTest.disabled=true;rcStatus.textContent='대상 PC 상태를 조회하는 중…';try{const result=await api('/settings/test-remotecontrol','POST',{revision:snapshot.revision,remotecontrol:collectRemoteControl()});rcStatus.textContent=(result.ok?'연결 성공 · ':'연결 실패 · ')+result.message;}catch(e){rcStatus.textContent=e.message;}finally{rcTest.disabled=false;}},'secondary');
  rcPanel.append(rcStatus,rcTest);
- aiPanel.append(el('p','subtle','Codex와 Claude CLI는 공개 웹검색·웹페이지 확인을 지원합니다. 최신 정보는 검색 후 출처와 함께 답변합니다.'));
 
  const network = section('network', '외부 접속', '여러 사용자가 LTE·5G에서 접속할 공통 HTTPS 주소를 지정합니다. 사용자마다 별도 계정으로 로그인합니다.');
 
@@ -285,7 +326,7 @@ async function showSettings(initialTab = 'general') {
  function setError(text) { error.textContent = text; error.classList.remove('success'); }
  function busy(value) { for (const b of [reload, save, apply, discoverFolders, discoverRules, importButton, aiTestLocal, aiTestLive, rcTest]) if(b)b.disabled = value; }
  function collectAI(){
-  const providers=aiProviderRows.map(x=>{const p=x.source;return {id:p.id,name:p.name,type:p.type,enabled:x.enabled.checked,timeout_seconds:p.timeout_seconds||120,concurrency:p.concurrency||1,base_url:x.base?x.base.value.trim():(p.base_url||''),api_key:x.key?x.key.value:'',clear_api_key:x.clear?x.clear.checked:false,has_api_key:!!p.has_api_key,executable:x.executable?(x.executable.value.trim()||(p.type==='codex_cli'?'codex':'claude')):(p.executable||''),work_dir:p.work_dir||''};});
+  const providers=aiProviderRows.map(x=>{const p=x.source;return {id:p.id,name:p.name||providerTitle(p.type),type:p.type,enabled:x.enabled.checked,timeout_seconds:p.timeout_seconds||(p.type==='openai_compatible'?120:180),concurrency:p.concurrency||(p.type==='openai_compatible'?2:1),base_url:x.base?(x.base.value.trim()||'https://api.openai.com/v1'):(p.base_url||''),api_key:x.key?x.key.value:'',clear_api_key:x.clear?x.clear.checked:false,has_api_key:!!p.has_api_key,executable:x.executable?(x.executable.value.trim()||defaultCLIExecutable(p.type)):(p.executable||''),work_dir:p.work_dir||''};});
   const models=aiModelRows.filter(x=>x.model.value.trim()).map(x=>({id:x.id,provider_id:x.providerID,name:x.name||x.model.value.trim(),model:x.model.value.trim(),enabled:x.enabled.checked,default_effort:x.effort.value||'provider_default',allowed_efforts:x.allowed,supported_efforts:x.supported,capability_source:x.source,capability_checked_at:x.checked}));
   return {enabled:refs['ai-enabled'].checked,default_model_id:refs['ai-default-model'].value,request_timeout_seconds:aiState.request_timeout_seconds||120,concurrency:aiState.concurrency||2,queue_limit:aiState.queue_limit||16,per_user_per_minute:aiState.per_user_per_minute||12,context_max_bytes:aiState.context_max_bytes||131072,system_prompt:aiState.system_prompt||'',providers,models};
  }
@@ -309,7 +350,7 @@ async function showSettings(initialTab = 'general') {
   const row=aiModelRows.find(x=>x.id===modelID),effort=row?.effort.value||'provider_default';
   if(live&&!confirm('실제 모델 호출은 계정 한도 또는 API 비용을 사용할 수 있습니다. 한 번 호출할까요?'))return;
   busy(true);setError('');aiTestStatus.textContent=live?'실제 모델 호출 중…':'설정과 실행 환경 확인 중…';
-  try{const result=await api('/settings/test-ai','POST',{revision:snapshot.revision,ai:collectAI(),model_id:modelID,effort,live});if(result.ok){const found=result.resolved_executable?(' · 자동 발견='+result.resolved_executable):(result.executable_found===false?' · CLI 경로 자동 발견 안 됨':'');aiTestStatus.textContent=live?('실제 호출 성공 · sent='+((result.sent_effort)||'provider_default')+(result.observed_model?' · observed='+result.observed_model:'')):('설정 및 실행 파일 확인 완료'+found+' · 인증/모델 사용 권한은 실제 호출로 확인 · 저장하지 않음');aiTestStatus.classList.add('success');}else{aiTestStatus.textContent='사용 불가 · '+(result.error||(result.reason==='executable_missing'?'서버에서 CLI 경로를 찾지 못했습니다. CLI 실행 경로 항목에 이 PC의 실제 경로를 입력하세요.':result.reason==='server_login_required'?'공용 Codex 준비 완료 · 서버 PC 트레이 → 서버용 Codex 로그인에서 한 번 로그인하세요.':result.reason==='executable_access_denied'?'서버에서 CLI 경로에 접근할 수 없습니다. Codex는 최신 설치 파일을 다시 실행해 공용 CLI를 준비하세요.':result.reason)||result.error_code||'연결을 확인하세요.');aiTestStatus.classList.remove('success');}if(result.cli_diagnostics){const d=result.cli_diagnostics;aiTestStatus.textContent+=' · 서버='+d.server_host+' · 실행 계정='+d.server_account+' · 버전='+d.server_version;}}
+  try{const result=await api('/settings/test-ai','POST',{revision:snapshot.revision,ai:collectAI(),model_id:modelID,effort,live});if(result.ok){const isCLI=!!result.cli_diagnostics,found=result.resolved_executable?(' · CLI='+result.resolved_executable):(isCLI&&result.executable_found===false?' · CLI 경로 자동 발견 안 됨':'');aiTestStatus.textContent=live?('실제 호출 성공 · sent='+((result.sent_effort)||'provider_default')+(result.observed_model?' · model='+result.observed_model:'')):('설정 확인 완료'+found+' · 실제 동작은 모델 테스트로 확인');aiTestStatus.classList.add('success');}else{aiTestStatus.textContent='사용 불가 · '+(result.error||(result.reason==='credential_missing'?'API 키를 입력한 뒤 다시 확인하세요.':result.reason==='executable_missing'?'서버에서 CLI를 찾지 못했습니다. 고급 설정에 실제 실행 경로를 입력하세요.':result.reason==='server_login_required'?'공용 Codex 준비 완료 · 서버 PC 트레이 → 서버용 Codex 로그인에서 한 번 로그인하세요.':result.reason==='executable_access_denied'?'서버에서 CLI 경로에 접근할 수 없습니다. 권한 또는 설치 경로를 확인하세요.':result.reason)||result.error_code||'연결을 확인하세요.');aiTestStatus.classList.remove('success');}if(result.cli_diagnostics){const d=result.cli_diagnostics;aiTestStatus.textContent+=' · 서버='+d.server_host+' · 계정='+d.server_account+' · v'+d.server_version;}}
   catch(e){aiTestStatus.textContent=e.message;setError(e.message);}finally{busy(false);}
  }
  async function performDiscovery(){

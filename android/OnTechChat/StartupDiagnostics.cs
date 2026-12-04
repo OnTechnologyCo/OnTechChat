@@ -24,7 +24,7 @@ internal static class StartupDiagnostics
     }
     internal static string Read(Context context)
     {
-        string header = "앱 1.8.7 · Android " + Build.VERSION.Release + "\n";
+        string header = "앱 1.8.13 · Android " + Build.VERSION.Release + "\n";
         lock (Gate)
         {
             if (Failures.Count > 0) return header + string.Join("\n\n", Failures);

@@ -1,11 +1,11 @@
-param([ValidateSet('All','Android','Emulator','Server','Tests')][string]$Target='All', [ValidateSet('Core','Full','HTTPSSetup','MailUpdates')][string]$Validation='Core')
+﻿param([ValidateSet('All','Android','PlayStore','Emulator','Server','Tests')][string]$Target='All', [ValidateSet('Core','Full','HTTPSSetup','MailUpdates')][string]$Validation='Core')
 $ErrorActionPreference='Stop'
 $root=$PSScriptRoot
 if($root -ne 'D:\OnMakeSrc\OnTechChat') { throw 'Use D:\OnMakeSrc\OnTechChat\build.ps1 only.' }
 $config=Get-Content "$root\build.config.json" -Raw | ConvertFrom-Json
 [xml]$appProject=Get-Content "$root\android\OnTechChat\OnTechChat.csproj" -Raw
-$androidVersion=[string]$appProject.Project.PropertyGroup.ApplicationDisplayVersion
-$androidCode=[string]$appProject.Project.PropertyGroup.ApplicationVersion
+$androidVersion=(@($appProject.Project.PropertyGroup | ForEach-Object { $_.ApplicationDisplayVersion } | Where-Object { $_ })[0]).Trim()
+$androidCode=(@($appProject.Project.PropertyGroup | ForEach-Object { $_.ApplicationVersion } | Where-Object { $_ })[0]).Trim()
 $serverVersion=[regex]::Match((Get-Content "$root\installer\payload.go" -Raw),'const installerVersion = "([0-9.]+)"').Groups[1].Value
 if($androidVersion -notmatch '^\d+\.\d+\.\d+$' -or $serverVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version.' }
 New-Item -ItemType Directory -Force "$root\.build\logs","$root\output" | Out-Null
@@ -72,6 +72,58 @@ function Build-Android([string]$rid,[string]$flavor) {
     if($rid -eq 'android-arm64') { Publish-Release $apk "OnTechChat-v$androidVersion-arm64.apk" 'OnTechChat*.apk' }
     else { Publish-Atomic $apk $destination }
     Write-Output "VERIFIED APK: $destination"
+}
+function Build-PlayStoreBundle {
+    $project="$root\android\OnTechChat\OnTechChat.csproj"
+    $signingFile="$root\.build\play-keys\signing.json"
+    $ks=$env:ONTECH_PLAY_KEYSTORE
+    $ksPass=$env:ONTECH_PLAY_KEYSTORE_PASS
+    $ksAlias=$env:ONTECH_PLAY_KEY_ALIAS
+    $keyPass=$env:ONTECH_PLAY_KEY_PASS
+    if([string]::IsNullOrWhiteSpace($ks) -and (Test-Path $signingFile)) {
+        $cfg=Get-Content $signingFile -Raw | ConvertFrom-Json
+        $ks=$cfg.keystore; $ksPass=$cfg.storePass; $ksAlias=$cfg.alias; $keyPass=$cfg.keyPass
+    }
+    if([string]::IsNullOrWhiteSpace($ks) -or !(Test-Path $ks) -or [string]::IsNullOrWhiteSpace($ksPass) -or [string]::IsNullOrWhiteSpace($ksAlias) -or [string]::IsNullOrWhiteSpace($keyPass)) {
+        throw "Google Play release upload keystore is required. Run .\scripts\new-play-upload-key.ps1 or set ONTECH_PLAY_KEYSTORE/ONTECH_PLAY_KEYSTORE_PASS/ONTECH_PLAY_KEY_ALIAS/ONTECH_PLAY_KEY_PASS."
+    }
+    foreach($generated in @("$root\.build\obj\playstore\OnTechChat","$root\.build\bin\playstore\OnTechChat")) {
+        if(Test-Path $generated) { Remove-Item -LiteralPath $generated -Recurse -Force }
+    }
+    Write-Output "CLEAN GOOGLE PLAY AAB BUILD: android-arm64"
+    $arguments=@($project,'/restore','/t:SignAndroidPackage','/m:2','/v:minimal','/nologo',
+        '/p:Configuration=Release','/p:BuildFlavor=playstore',
+        '/p:OnTechCanonicalBuild=true','/p:OnTechPlayStore=true',
+        "/p:AndroidSdkDirectory=$($config.androidSdk)","/p:JavaSdkDirectory=$($config.javaSdk)",
+        '/p:AndroidKeyStore=true',"/p:AndroidSigningKeyStore=$ks",
+        "/p:AndroidSigningStorePass=$ksPass","/p:AndroidSigningKeyAlias=$ksAlias",
+        "/p:AndroidSigningKeyPass=$keyPass")
+    Native $config.msbuild $arguments 'android-playstore-build.log'
+    $aabs=@(Get-ChildItem "$root\.build\bin\playstore\OnTechChat" -Recurse -Filter '*-Signed.aab')
+    if($aabs.Count -ne 1) { throw "Expected one signed Play Store AAB; found $($aabs.Count)" }
+    $aab=$aabs[0].FullName
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $bundle=[IO.Compression.ZipFile]::OpenRead($aab)
+    try {
+        foreach($required in @('BundleConfig.pb','base/manifest/AndroidManifest.xml','base/dex/classes.dex','base/lib/arm64-v8a/libmonodroid.so')) {
+            if(!$bundle.GetEntry($required)) { throw "Incomplete Play Store AAB payload: $required" }
+        }
+        $manifestEntry=$bundle.GetEntry('base/manifest/AndroidManifest.xml')
+        $ms=[IO.MemoryStream]::new()
+        $s=$manifestEntry.Open(); $s.CopyTo($ms); $s.Dispose()
+        $rawText=[Text.Encoding]::UTF8.GetString($ms.ToArray())
+        $ms.Dispose()
+        if($rawText.Contains('REQUEST_INSTALL_PACKAGES')) { throw 'Play Store AAB must not contain REQUEST_INSTALL_PACKAGES permission.' }
+        Write-Output "PLAY STORE AAB PAYLOAD VERIFIED: $($bundle.Entries.Count) entries (no REQUEST_INSTALL_PACKAGES)"
+    } finally { $bundle.Dispose() }
+    $jarsigner="$($config.javaSdk)\bin\jarsigner.exe"
+    Native $jarsigner @('-verify','-verbose','-certs',$aab) 'android-playstore-signature.log'
+    $sigLog=Get-Content "$root\.build\logs\android-playstore-signature.log" -Raw
+    if($sigLog -notmatch 'jar verified') { throw 'Play Store AAB signature verification failed.' }
+    if($sigLog -match 'CN=Android Debug') { throw 'Play Store AAB must not be signed with Android Debug keystore.' }
+    $filename="OnTechChat-v$androidVersion-play.aab"
+    Publish-Release $aab $filename 'OnTechChat*-play.aab'
+    Write-Output "VERIFIED PLAY STORE AAB: $root\output\$filename"
 }
 function Prepare-SetupAPKBundle {
     $apk="$root\output\OnTechChat-v$androidVersion-arm64.apk"
@@ -210,6 +262,7 @@ try {
     switch($Target) {
         'All' { Test-Android; Build-Android 'android-arm64' 'arm64'; Build-Server }
         'Android' { Test-Android; Build-Android 'android-arm64' 'arm64' }
+        'PlayStore' { Test-Android; Build-PlayStoreBundle }
         'Emulator' { Build-Android 'android-x64' 'x64' }
         'Server' { Build-Server }
         'Tests' { Test-Android; Test-Server }
@@ -218,7 +271,7 @@ try {
     if($Target -in @('All','Server','Android')) {
         Publish-Atomic "$root\.build\setup-apk\latest.json" "$root\output\android-update.json"
     }
-    $files=Get-ChildItem "$root\output" -File | Where-Object { $_.Extension -in '.apk','.exe' -or $_.Name -eq 'android-update.json' }
+    $files=Get-ChildItem "$root\output" -File | Where-Object { $_.Extension -in '.apk','.aab','.exe' -or $_.Name -eq 'android-update.json' }
     $manifest=@($files | ForEach-Object {
         [pscustomobject]@{File=$_.Name;Bytes=$_.Length;SHA256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant();Modified=$_.LastWriteTime.ToString('o')}
     })

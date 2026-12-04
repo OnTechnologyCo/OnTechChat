@@ -1,10 +1,12 @@
 package server
 
 import (
+	"context"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -208,4 +210,69 @@ func TestLocationHistoryQuick48HourRange(t *testing.T) {
 	expectStatus(t, code, 200, b)
 	code, b, _ = request(t, s, bt, "GET", historyPath(bob, end-historyRetention-1, end), nil)
 	expectStatus(t, code, 400, b)
+}
+
+type unregisteredPushSender struct{}
+
+func (unregisteredPushSender) Send(context.Context, Device, Outbox) error {
+	return pushError{code: "unregistered", permanent: true, unregistered: true}
+}
+
+func TestLocationHistorySurvivesFCMUnregisteredAndFaviconServed(t *testing.T) {
+	a, s, at, bt, bob, device := historySetup(t)
+	code, b, _ := request(t, s, bt, "PATCH", "/api/devices/"+device+"/location-history", map[string]any{
+		"enabled": true, "confirmed": true, "share_with_friends": true, "follow_sharing": true, "interval_seconds": 60,
+	})
+	expectStatus(t, code, 200, b)
+	rev := decodeMap(t, b)["revision"].(string)
+
+	// Simulate an FCM UNREGISTERED push failure on this device.
+	a.push = unregisteredPushSender{}
+	_ = a.store.update(func(st *State) error {
+		id := randomID()
+		roomID := "auth-" + bob
+		st.Rooms[roomID] = Room{ID: roomID, Kind: "auth", Members: map[string]int64{bob: 0}}
+		st.Messages = append(st.Messages, Message{ID: 999001, RoomID: roomID, Kind: "text", Text: "hi", Created: now()})
+		st.Outbox[id] = Outbox{ID: id, DeviceID: device, UserID: bob, RoomID: roomID, MessageID: 999001, Kind: "text", State: "pending", Due: now() - 1, Expires: now() + 3600}
+		return nil
+	})
+	a.deliverPush()
+
+	// Device must stay present with Token cleared and LocationHistory/LocationSharing intact.
+	_ = a.store.view(func(st *State) error {
+		d, ok := st.Devices[device]
+		if !ok {
+			t.Fatal("FCM UNREGISTERED deleted device with active GPS history")
+		}
+		if d.Token != "" {
+			t.Fatal("stale FCM token was not cleared")
+		}
+		return nil
+	})
+
+	// GET settings, POST upload, and friend GET history must all keep working.
+	code, b, _ = request(t, s, bt, "GET", "/api/devices/"+device+"/location-history", nil)
+	expectStatus(t, code, 200, b)
+	if decodeMap(t, b)["enabled"] != true {
+		t.Fatalf("location history disabled after FCM UNREGISTERED: %s", string(b))
+	}
+	code, b, _ = request(t, s, bt, "POST", "/api/devices/"+device+"/location-history", map[string]any{"revision": rev, "points": []any{historyPoint(randomID(), now())}})
+	expectStatus(t, code, 200, b)
+	code, b, _ = request(t, s, at, "GET", historyPath(bob, now()-3600, now()+60), nil)
+	expectStatus(t, code, 200, b)
+	if decodeMap(t, b)["count"].(float64) != 1 {
+		t.Fatalf("friend lost GPS history after FCM UNREGISTERED: %s", string(b))
+	}
+
+	// Verify brand SVG favicon and public privacy policy page are served cleanly.
+	code, b, _ = request(t, s, "", "GET", "/favicon.svg", nil)
+	expectStatus(t, code, 200, b)
+	if !strings.Contains(string(b), "<svg") {
+		t.Fatal("favicon.svg did not return SVG content")
+	}
+	code, b, _ = request(t, s, "", "GET", "/privacy", nil)
+	expectStatus(t, code, 200, b)
+	if !strings.Contains(string(b), "개인정보처리방침") {
+		t.Fatal("/privacy did not return privacy policy HTML")
+	}
 }

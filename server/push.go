@@ -331,6 +331,9 @@ func (a *App) deliverPush() {
 				return nil
 			}
 			d, ok = st.Devices[p.DeviceID]
+			if ok && len(d.Token) < 20 {
+				ok = false
+			}
 			u, uok := st.Users[p.UserID]
 			if p.LocationRequestID != "" {
 				q, found := st.LocationRequests[p.LocationRequestID]
@@ -401,7 +404,13 @@ func (a *App) deliverPush() {
 			st.Outbox[p.ID] = item
 			if pe.unregistered {
 				if current, ok := st.Devices[p.DeviceID]; ok && current.Token == d.Token {
-					delete(st.Devices, p.DeviceID)
+					// 위치 공유·이동 기록이 켜진 기기는 FCM 토큰만 비워 GPS 설정을 보존합니다.
+					if current.LocationSharing != nil || current.LocationHistory != nil {
+						current.Token = ""
+						st.Devices[p.DeviceID] = current
+					} else {
+						delete(st.Devices, p.DeviceID)
+					}
 				}
 			}
 			return nil

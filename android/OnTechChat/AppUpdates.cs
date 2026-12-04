@@ -19,6 +19,18 @@ public sealed partial class MainActivity
   updatePageReady=!updatePageFailed&&ServerOrigin is {} origin&&Uri.TryCreate(url,UriKind.Absolute,out var page)&&UrlPolicy.SameOrigin(origin,page)&&page.AbsolutePath=="/";
   QueueUpdateCheck();
  }
+#if PLAY_STORE
+ internal void QueueUpdateCheck(){}
+ private void QueueAutomaticUpdateCheck(){}
+ private TTask CheckUpdateAsync(bool manual){
+  if(!manual)return TTask.CompletedTask;
+  try{StartActivity(new Intent(Intent.ActionView,Android.Net.Uri.Parse("market://details?id="+PackageName)));}
+  catch(ActivityNotFoundException){StartActivity(new Intent(Intent.ActionView,Android.Net.Uri.Parse("https://play.google.com/store/apps/details?id="+PackageName)));}
+  Notice("Google Play 스토어에서 최신 업데이트를 확인합니다.");
+  return TTask.CompletedTask;
+ }
+ private void ResumeUpdateInstall(){}
+#else
  internal void QueueUpdateCheck(){ui.RemoveCallbacks(QueueAutomaticUpdateCheck);if(!destroyed&&resumed&&updatePageReady)ui.PostDelayed(QueueAutomaticUpdateCheck,8000);}
  private void QueueAutomaticUpdateCheck(){
   if(destroyed||!resumed||Web is null||!updatePageReady||checkingUpdate||sharingLocation||waitingInstallPermission)return;
@@ -87,4 +99,5 @@ public sealed partial class MainActivity
   if(!waitingInstallPermission)return;waitingInstallPermission=false;
   Run(async()=>{if(PackageManager!.CanRequestPackageInstalls())await CheckUpdateAsync(true);else{DeferPendingUpdate();Notice("설치를 취소했습니다. 채팅을 계속 사용하고 메뉴에서 업데이트를 다시 시도할 수 있습니다.");}});
  }
+#endif
 }
