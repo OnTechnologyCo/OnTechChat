@@ -199,12 +199,8 @@ func install(p paths) (err error) {
 				err = errors.Join(err, e)
 				return
 			}
-			if e := removeTree(p.program); e != nil {
+			if e := restoreProgramBackup(backup, p.program); e != nil {
 				err = errors.Join(err, e)
-				return
-			}
-			if e := os.Rename(backup, p.program); e != nil {
-				err = errors.Join(err, fmt.Errorf("이전 파일 복원 실패 %s: %w", backup, e))
 				return
 			}
 			recoveryReady = true

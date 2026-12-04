@@ -3,11 +3,13 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -158,6 +160,42 @@ func requestOwnedTrayClose(p paths) {
 	}
 }
 
+// Terminate a verified owned PID and its child process tree (never by image name).
+func terminateVerifiedPIDTree(pid uint32, h syscall.Handle, image string) error {
+	_ = command(systemExe("taskkill.exe"), "/PID", fmt.Sprint(pid), "/T", "/F")
+	result, _, _ := kernel.NewProc("WaitForSingleObject").Call(uintptr(h), 3000)
+	if result == 0 || !processStillRunning(h) {
+		return nil
+	}
+	if err := syscall.TerminateProcess(h, 0); err != nil && processStillRunning(h) {
+		return fmt.Errorf("프로세스 종료 실패 %s (PID %d): %w", image, pid, err)
+	}
+	result, _, waitErr := kernel.NewProc("WaitForSingleObject").Call(uintptr(h), 10000)
+	if result != 0 && processStillRunning(h) {
+		return fmt.Errorf("종료 대기 실패 %s (PID %d): %d %v", image, pid, result, waitErr)
+	}
+	return nil
+}
+
+func stopVerifiedPID(p paths, pid uint32) error {
+	if pid == 0 || pid == 4 || int(pid) == os.Getpid() {
+		return nil
+	}
+	h, err := syscall.OpenProcess(processSynchronize|processQueryLimitedInformation|processTerminate, false, pid)
+	if errors.Is(err, syscall.Errno(87)) {
+		return nil
+	}
+	if err != nil {
+		return nil
+	}
+	defer syscall.CloseHandle(h)
+	image, imgErr := processImage(h)
+	if imgErr != nil || !processStillRunning(h) || !ownedRuntimePath(p, image) {
+		return nil
+	}
+	return terminateVerifiedPIDTree(pid, h, image)
+}
+
 func stopOwnedProcessesPass(p paths) (stopped int, err error) {
 	snapshot, e := syscall.CreateToolhelp32Snapshot(2, 0)
 	if e != nil {
@@ -173,7 +211,6 @@ func stopOwnedProcessesPass(p paths) (stopped int, err error) {
 		}
 		hQuery, qErr := syscall.OpenProcess(processQueryLimitedInformation, false, entry.ProcessID)
 		if qErr != nil {
-			// Skip already-exited or protected system processes that cannot be queried.
 			continue
 		}
 		image, imgErr := processImage(hQuery)
@@ -196,15 +233,7 @@ func stopOwnedProcessesPass(p paths) (stopped int, err error) {
 			postCloseToProcessWindows(entry.ProcessID)
 			result, _, _ := kernel.NewProc("WaitForSingleObject").Call(uintptr(h), 1500)
 			if result != 0 && processStillRunning(h) {
-				if err := syscall.TerminateProcess(h, 0); err != nil && processStillRunning(h) {
-					termErr = fmt.Errorf("프로세스 종료 실패 %s: %w", image, err)
-				}
-				if termErr == nil {
-					result, _, waitErr := kernel.NewProc("WaitForSingleObject").Call(uintptr(h), 10000)
-					if result != 0 && processStillRunning(h) {
-						termErr = fmt.Errorf("종료 대기 실패 %s: %d %v", image, result, waitErr)
-					}
-				}
+				termErr = terminateVerifiedPIDTree(entry.ProcessID, h, image)
 			}
 		}
 		syscall.CloseHandle(h)
@@ -244,22 +273,27 @@ func stopInstallationRuntime(p paths) error {
 	}
 	enableDebugPrivilege()
 	requestOwnedTrayClose(p)
-	exists, _, _, e := queryService()
-	if e != nil {
-		return e
-	}
+	svcPID, _, exists := queryServicePID()
 	if exists {
-		if e = serviceCommand("config", serviceName, "start=", "disabled"); e != nil {
+		if e := serviceCommand("config", serviceName, "start=", "disabled"); e != nil {
 			return e
 		}
 		_ = serviceCommand("failure", serviceName, "reset=", "0", "actions=", "")
-		_ = stopServiceWithTimeout(12 * time.Second) // An unresponsive owned process is terminated below.
+		_ = stopServiceWithTimeout(10 * time.Second) // An unresponsive owned process is terminated below.
+		if currentPID, _, _ := queryServicePID(); currentPID != 0 {
+			_ = stopVerifiedPID(p, currentPID)
+		} else if svcPID != 0 {
+			_ = stopVerifiedPID(p, svcPID)
+		}
 	}
-	if e = stopOwnedProcesses(p); e != nil {
+	if e := stopOwnedProcesses(p); e != nil {
 		return e
 	}
 	if exists {
-		if e = waitState(1, 8*time.Second); e != nil {
+		if e := waitState(1, 8*time.Second); e != nil {
+			if currentPID, _, _ := queryServicePID(); currentPID != 0 {
+				_ = stopVerifiedPID(p, currentPID)
+			}
 			_ = stopOwnedProcesses(p)
 			return waitState(1, 10*time.Second)
 		}
@@ -292,21 +326,164 @@ func removeTree(path string) (err error) {
 	return fmt.Errorf("남은 폴더 %s: %w", path, e)
 }
 
-func renameWithRetry(src, dst string, onRetry func() error) error {
+func renameWithRetry(src, dst string, retries int, onRetry func() error) error {
 	var err error
-	for i := 0; i < 20; i++ {
+	for i := 0; i < retries; i++ {
 		err = os.Rename(src, dst)
 		if err == nil || errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if i == 2 || i == 7 || i == 13 {
-			if onRetry != nil {
-				_ = onRetry()
-			}
+		if (i == 1 || i == 5) && onRetry != nil {
+			_ = onRetry()
 		}
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond)
 	}
 	return err
+}
+
+func filesEqual(a, b string) bool {
+	ba, ea := os.ReadFile(a)
+	if ea != nil {
+		return false
+	}
+	bb, eb := os.ReadFile(b)
+	if eb != nil {
+		return false
+	}
+	return bytes.Equal(ba, bb)
+}
+
+func collectRelativeFiles(root string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, e error) error {
+		if e != nil {
+			return e
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		files = append(files, rel)
+		return nil
+	})
+	sort.Strings(files)
+	return files, err
+}
+
+func moveFileOrCopy(src, dst string, onRetry func() error) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+		return err
+	}
+	if err := renameWithRetry(src, dst, 12, onRetry); err == nil {
+		return nil
+	} else {
+		// Fall back to copy+remove if rename hits a transient lock.
+		if cErr := copyFile(src, dst); cErr == nil {
+			_ = os.Remove(src)
+			return nil
+		}
+		return err
+	}
+}
+
+// Replace files inside destination when an external handle (e.g. Explorer,
+// terminal CWD, icon cache) prevents renaming the top-level directory itself.
+func replaceProgramInPlace(stage, destination, backup string, onRetry func() error) error {
+	stageFiles, err := collectRelativeFiles(stage)
+	if err != nil {
+		return err
+	}
+	destFiles, err := collectRelativeFiles(destination)
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(backup, 0755); err != nil {
+		return err
+	}
+	stageSet := map[string]bool{}
+	for _, rel := range stageFiles {
+		stageSet[strings.ToLower(rel)] = true
+	}
+	backedUp := make([]string, 0, len(destFiles))
+	skippedIdentical := map[string]bool{}
+	rollback := func() {
+		for _, rel := range backedUp {
+			src := filepath.Join(backup, rel)
+			dst := filepath.Join(destination, rel)
+			_ = os.Remove(dst)
+			_ = moveFileOrCopy(src, dst, nil)
+		}
+	}
+	for _, rel := range destFiles {
+		src := filepath.Join(destination, rel)
+		bak := filepath.Join(backup, rel)
+		if err = os.MkdirAll(filepath.Dir(bak), 0755); err != nil {
+			rollback()
+			return err
+		}
+		if rErr := renameWithRetry(src, bak, 10, onRetry); rErr != nil {
+			// A read-locked non-executable asset (like app.ico) with identical bytes can remain safely.
+			if stageSet[strings.ToLower(rel)] && filesEqual(src, filepath.Join(stage, rel)) {
+				if cErr := copyFile(src, bak); cErr == nil {
+					skippedIdentical[strings.ToLower(rel)] = true
+					continue
+				}
+			}
+			rollback()
+			return fmt.Errorf("기존 파일 교체 실패 (%s): %w", src, rErr)
+		}
+		backedUp = append(backedUp, rel)
+	}
+	placed := make([]string, 0, len(stageFiles))
+	for _, rel := range stageFiles {
+		if skippedIdentical[strings.ToLower(rel)] {
+			continue
+		}
+		src := filepath.Join(stage, rel)
+		dst := filepath.Join(destination, rel)
+		if err = moveFileOrCopy(src, dst, onRetry); err != nil {
+			for _, pRel := range placed {
+				_ = os.Remove(filepath.Join(destination, pRel))
+			}
+			rollback()
+			return fmt.Errorf("새 파일 배치 실패 (%s): %w", dst, err)
+		}
+		placed = append(placed, rel)
+	}
+	return nil
+}
+
+func restoreProgramBackup(backup, destination string) error {
+	if backup == "" {
+		return nil
+	}
+	if e := removeTree(destination); e == nil {
+		if e = renameWithRetry(backup, destination, 10, nil); e == nil {
+			return nil
+		}
+	}
+	// If destination directory itself is held open, restore backed-up files in place.
+	backupFiles, err := collectRelativeFiles(backup)
+	if err != nil {
+		return fmt.Errorf("이전 파일 복원 실패 %s: %w", backup, err)
+	}
+	var errs []error
+	for _, rel := range backupFiles {
+		src := filepath.Join(backup, rel)
+		dst := filepath.Join(destination, rel)
+		_ = os.Remove(dst)
+		if e := moveFileOrCopy(src, dst, nil); e != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", dst, e))
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("이전 파일 복원 실패 %s: %w", backup, errors.Join(errs...))
+	}
+	_ = removeTree(backup)
+	return nil
 }
 
 // The staged tree and previous tree stay on the same volume.
@@ -315,6 +492,9 @@ func replaceProgram(stage, destination string) (backup string, err error) {
 }
 
 func replaceProgramWithRetry(stage, destination string, onRetry func() error) (backup string, err error) {
+	if _, e := os.Stat(stage); e != nil {
+		return "", e
+	}
 	if _, e := os.Stat(destination); e == nil {
 		backup, err = os.MkdirTemp(filepath.Dir(destination), "OnTechChat-rollback-")
 		if err != nil {
@@ -323,16 +503,23 @@ func replaceProgramWithRetry(stage, destination string, onRetry func() error) (b
 		if err = os.Remove(backup); err != nil {
 			return "", err
 		}
-		if err = renameWithRetry(destination, backup, onRetry); err != nil {
-			return "", err
+		if err = renameWithRetry(destination, backup, 10, onRetry); err != nil {
+			if onRetry != nil {
+				_ = onRetry()
+			}
+			if inPlaceErr := replaceProgramInPlace(stage, destination, backup, onRetry); inPlaceErr != nil {
+				_ = os.RemoveAll(backup)
+				return "", errors.Join(err, inPlaceErr)
+			}
+			return backup, nil
 		}
 	} else if !os.IsNotExist(e) {
 		return "", e
 	}
-	if err = renameWithRetry(stage, destination, onRetry); err != nil {
+	if err = renameWithRetry(stage, destination, 10, onRetry); err != nil {
 		if backup != "" {
-			if restore := renameWithRetry(backup, destination, nil); restore != nil {
-				return backup, errors.Join(err, fmt.Errorf("복원 실패; 이전 파일 %s: %w", backup, restore))
+			if restore := restoreProgramBackup(backup, destination); restore != nil {
+				return backup, errors.Join(err, restore)
 			}
 		}
 		return "", err

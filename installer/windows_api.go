@@ -83,6 +83,31 @@ func command(exe string, args ...string) error {
 func serviceCommand(args ...string) error { return command(systemExe("sc.exe"), args...) }
 
 type svcStatus struct{ Kind, State, Accept, Exit, Specific, Checkpoint, WaitHint uint32 }
+type svcStatusProcess struct {
+	Kind, State, Accept, Exit, Specific, Checkpoint, WaitHint, ProcessID, Flags uint32
+}
+
+func queryServicePID() (pid uint32, state uint32, exists bool) {
+	m, _, _ := advapi.NewProc("OpenSCManagerW").Call(0, 0, 1)
+	if m == 0 {
+		return 0, 0, false
+	}
+	defer advapi.NewProc("CloseServiceHandle").Call(m)
+	name := wide(serviceName)
+	h, _, _ := advapi.NewProc("OpenServiceW").Call(m, ptr(name), 4)
+	runtime.KeepAlive(name)
+	if h == 0 {
+		return 0, 0, false
+	}
+	defer advapi.NewProc("CloseServiceHandle").Call(h)
+	var status svcStatusProcess
+	var needed uint32
+	r, _, _ := advapi.NewProc("QueryServiceStatusEx").Call(h, 0, uintptr(unsafe.Pointer(&status)), uintptr(unsafe.Sizeof(status)), uintptr(unsafe.Pointer(&needed)))
+	if r == 0 {
+		return 0, 0, true
+	}
+	return status.ProcessID, status.State, true
+}
 type svcConfig struct {
 	Kind, Start, Error uint32
 	Binary             *uint16

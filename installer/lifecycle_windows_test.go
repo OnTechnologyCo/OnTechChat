@@ -282,3 +282,75 @@ func TestStopInstalledSubdirProcessAndReplaceRetry(t *testing.T) {
 		t.Fatalf("replacement missing updated content: %q %v", string(b), e)
 	}
 }
+
+func TestReplaceProgramSucceedsWhenDirectoryHandleLocked(t *testing.T) {
+	root := t.TempDir()
+	dst := filepath.Join(root, "program")
+	stage := filepath.Join(root, "stage")
+	if e := os.MkdirAll(filepath.Join(dst, "bin"), 0755); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.MkdirAll(filepath.Join(stage, "bin"), 0755); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(dst, "bin", "OnTechChat.Server.exe"), []byte("old-binary"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(dst, "stale.txt"), []byte("stale"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(stage, "bin", "OnTechChat.Server.exe"), []byte("new-binary"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(stage, "fresh.txt"), []byte("fresh"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	// Hold an open directory handle on dst from an unrelated process (like Explorer or CMD).
+	self, e := os.Executable()
+	if e != nil {
+		t.Fatal(e)
+	}
+	ready := filepath.Join(root, "holder-ready")
+	holder := exec.Command(self, "-test.run=^TestOwnedProcessFixture$")
+	holder.Dir = dst
+	holder.Env = append(os.Environ(), "ONTECH_PROCESS_FIXTURE="+ready)
+	holder.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if e = holder.Start(); e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() {
+		_ = holder.Process.Kill()
+		_ = holder.Wait()
+	})
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, e = os.Stat(ready); e == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("holder startup timeout")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// Confirm raw directory rename really fails with Access Denied while holder is open.
+	if e = os.Rename(dst, filepath.Join(root, "direct-rename-check")); e == nil {
+		t.Fatal("expected raw os.Rename to fail while directory handle is held")
+	}
+	backup, e := replaceProgramWithRetry(stage, dst, nil)
+	if e != nil {
+		t.Fatalf("replaceProgramWithRetry failed under directory lock: %v", e)
+	}
+	t.Cleanup(func() { _ = removeTree(backup) })
+	if b, e := os.ReadFile(filepath.Join(dst, "bin", "OnTechChat.Server.exe")); e != nil || string(b) != "new-binary" {
+		t.Fatalf("updated binary mismatch: %q %v", string(b), e)
+	}
+	if _, e := os.Stat(filepath.Join(dst, "stale.txt")); !os.IsNotExist(e) {
+		t.Fatal("stale file was not moved aside")
+	}
+	if e = restoreProgramBackup(backup, dst); e != nil {
+		t.Fatalf("restoreProgramBackup failed under directory lock: %v", e)
+	}
+	if b, e := os.ReadFile(filepath.Join(dst, "bin", "OnTechChat.Server.exe")); e != nil || string(b) != "old-binary" {
+		t.Fatalf("restored binary mismatch: %q %v", string(b), e)
+	}
+}

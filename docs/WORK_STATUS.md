@@ -1,3 +1,16 @@
+# 완료 — 2026-12-05 설치 파일 교체 Access Denied 해결 (SCM PID 트리 종료 + 인플레이스 교체 폴백, v1.15.44)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.44` / 트레이 `1.15.44` / Android `1.8.13` (`versionCode 193`).
+- **설치 단계 `프로그램 파일 교체` `rename C:\Program Files\OnTechChatServer: Access is denied` 해결**:
+  - `installer/windows_api.go`: `QueryServiceStatusEx`로 SCM이 관리하는 정확한 서비스 PID를 조회(`queryServicePID`).
+  - `installer/lifecycle_windows.go`, `installer/main_windows.go`:
+    - 경로 검증된 소유 PID 종료 시 `taskkill.exe /PID <pid> /T /F`로 자식 프로세스 트리까지 정리(이미지 이름 `/IM` 사용 금지 규칙 준수).
+    - Windows 탐색기·터미널·아이콘 캐시·보안 프로그램 등이 `C:\Program Files\OnTechChatServer` 폴더 핸들을 열어둬 최상위 디렉터리 `os.Rename`이 `Access is denied`로 실패하더라도, 자동으로 개별 파일 단위 백업·교체(`replaceProgramInPlace`) 및 동일 파일 잠금 우회로 전환하고 실패 시 인플레이스 롤백(`restoreProgramBackup`)까지 지원.
+- **검증 및 배포 파일**:
+  - 실제 Windows 디렉터리 잠금 회귀 테스트(`TestReplaceProgramSucceedsWhenDirectoryHandleLocked`) 포함 `installer` 프로세스·교체·복원 테스트 통과(`12.855s`).
+  - `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.44` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.44-x64.exe`: `34391385` bytes / SHA256 `9e2e9c66528df9180dfe77cfd3ddbd5e5c099651bf3742955e80352681b67a0d`.
+
 # 완료 — 2026-12-05 AI 대화 전송 버튼 비활성화 수정 (v1.15.43)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.43` / 트레이 `1.15.43` / Android `1.8.13` (`versionCode 193`).
