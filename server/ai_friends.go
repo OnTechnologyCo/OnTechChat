@@ -101,7 +101,18 @@ func (a *App) aiFriends(w http.ResponseWriter, r *http.Request, u User) {
 				if e != nil {
 					reason = "사용 가능한 AI 모델이 없습니다."
 				} else if ready, why := aiProviderRuntimeState(p); !ready {
-					reason = "AI 연결을 사용할 수 없습니다: " + why
+					switch why {
+					case "executable_missing":
+						reason = "서버에서 AI CLI 실행 파일을 찾지 못했습니다. 서버 설정 → AI 대화에서 확인하세요."
+					case "executable_access_denied":
+						reason = "서버 실행 계정이 CLI 경로에 접근할 수 없습니다. 서버 설정 → AI 대화에서 확인하세요."
+					case "server_login_required":
+						reason = "서버용 Codex 로그인이 필요합니다. 서버 PC 트레이에서 로그인하세요."
+					case "credential_missing":
+						reason = "API 키가 설정되지 않았습니다. 서버 설정 → AI 대화에서 입력하세요."
+					default:
+						reason = "AI 연결을 사용할 수 없습니다: " + why
+					}
 				} else {
 					available = true
 					defaultModel = m.ID

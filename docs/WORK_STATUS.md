@@ -1,3 +1,14 @@
+# 완료 — 2026-12-05 하단 AI 대화 탭 즉시 활성화 수정 및 GitHub v1.15.40 릴리스
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.40` / Android `1.8.13` (`versionCode 193`).
+- **하단 AI 대화 탭 활성화 수정**:
+  - `server/web/messenger.js`: `isAIEnabled()`가 `aiCatalog.models.length > 0`까지 요구해 `AI 대화 사용`을 켰는데도 CLI 경로 미탐지 등으로 하단 `AI 대화` 탭 자체가 비활성화되던 문제를 `!!aiCatalog.enabled` 기준으로 수정.
+  - `server/web/settings.js`: `저장 후 적용` 완료 직후 `refreshAICatalog()`·`refreshAIFriends()`를 즉시 호출해 새로고침 없이 하단 `AI 대화` 탭이 바로 활성화되도록 수정.
+  - `server/ai_friends.go`: CLI 경로 미탐지/접근 거부/Codex 로그인 필요/API 키 미설정 시 AI 탭 안내 문구를 명확한 한국어로 표시.
+- **검증 및 배포 파일**:
+  - `node --check` (`messenger.js`, `settings.js`), `server` AI 단위 테스트 6건 통과, `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.40` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.40-x64.exe`: `34403804` bytes / SHA256 `bf70721dcd1572e7ab63cf9504aab6ba22f0b9a261a01be53e33912864ffc830`.
+
 # 완료 — 2026-12-05 설치·업데이트 시 실행 중인 서버·트레이 자동 종료 개선 및 GitHub v1.15.39 릴리스
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.39` / Android `1.8.13` (`versionCode 193`).

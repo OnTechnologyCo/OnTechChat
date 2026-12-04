@@ -341,7 +341,7 @@ async function showSettings(initialTab = 'general') {
   try {
    const request = payload(); request.apply = doApply;
    const result = await api('/settings', 'POST', request); refs['mail-password'].value = ''; refs['rc-password'].value = ''; serviceAccountJSON = ''; keyInput.value = '';
-   if (doApply) { closeSettings(); toast('저장했습니다. 설정을 적용하는 중입니다.'); await waitForSettingsApply(result.revision); await showSettings(activeTab); toast('설정을 적용했습니다.'); }
+   if (doApply) { closeSettings(); toast('저장했습니다. 설정을 적용하는 중입니다.'); await waitForSettingsApply(result.revision); if (typeof refreshAICatalog === 'function') await refreshAICatalog().catch(()=>{}); if (typeof refreshAIFriends === 'function') await refreshAIFriends().catch(()=>{}); await showSettings(activeTab); toast('설정을 적용했습니다.'); }
    else { await showSettings(activeTab); toast('JSON에 저장했습니다. 실제 변경은 저장 후 적용을 눌러 반영하세요.'); }
   } catch (e) { setError(e.message); if (!modal.isConnected) toast(e.message); } finally { busy(false); }
  }

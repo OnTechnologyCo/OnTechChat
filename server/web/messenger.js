@@ -45,7 +45,7 @@ async function refreshRooms(){const seq=++roomsSerial,epoch=messengerEpoch;const
  renderRooms();
 }
 function isAIEnabled(){
- return (!!aiCatalog.enabled&&Array.isArray(aiCatalog.models)&&aiCatalog.models.length>0)||aiFriends.some(p=>p&&p.available);
+ return !!aiCatalog.enabled;
 }
 function syncAITabAvailability(){
  const enabled=isAIEnabled(),btn=$('ai-tab-button');
