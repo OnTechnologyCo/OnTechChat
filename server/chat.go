@@ -511,6 +511,8 @@ func (a *App) deleteMessage(w http.ResponseWriter, r *http.Request, u User) {
 	a.changed(roomID)
 	respond(w, 200, map[string]bool{"ok": true})
 }
+var sseHeartbeatInterval = 15 * time.Second
+
 func (a *App) events(w http.ResponseWriter, r *http.Request, u User) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -523,28 +525,36 @@ func (a *App) events(w http.ResponseWriter, r *http.Request, u User) {
 		return
 	}
 	if becameOnline {
-		a.directoryChanged()
+		a.directoryChangedExcept(u.ID)
 	}
 	defer func() {
 		if unsub() {
-			a.directoryChanged()
+			a.directoryChangedExcept(u.ID)
 		}
 	}()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.Header().Set("Cache-Control", "no-store")
 	rc := http.NewResponseController(w)
+	// Clear server ReadTimeout/WriteDeadline so long-lived SSE connections are not dropped after 10s/90s.
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
 	send := func(event string, v any) bool {
 		b, _ := json.Marshal(v)
-		_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		_, e := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
+		_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		prefix := ""
+		if event == "ready" {
+			prefix = "retry: 2000\n"
+		}
+		_, e := fmt.Fprintf(w, "%sevent: %s\ndata: %s\n\n", prefix, event, b)
 		flusher.Flush()
+		_ = rc.SetWriteDeadline(time.Time{})
 		return e == nil
 	}
 	if !send("ready", map[string]string{"version": version}) {
 		return
 	}
-	ticker := time.NewTicker(20 * time.Second)
+	ticker := time.NewTicker(sseHeartbeatInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -552,7 +562,10 @@ func (a *App) events(w http.ResponseWriter, r *http.Request, u User) {
 			return
 		case <-a.ctx.Done():
 			return
-		case room := <-ch:
+		case room, open := <-ch:
+			if !open {
+				return
+			}
 			if _, e := a.identify(r); e != nil {
 				send("logout", map[string]bool{"login_required": true})
 				return

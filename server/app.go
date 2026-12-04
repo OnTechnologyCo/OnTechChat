@@ -55,7 +55,8 @@ type App struct {
 }
 type Hub struct {
 	mu   sync.Mutex
-	subs map[string]map[chan string]bool
+	seq  uint64
+	subs map[string]map[chan string]uint64
 }
 
 func (h *Hub) isOnline(user string) bool {
@@ -71,20 +72,34 @@ func (h *Hub) subscribeWithPresence(user string) (chan string, func() bool, bool
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.subs == nil {
-		h.subs = map[string]map[chan string]bool{}
+		h.subs = map[string]map[chan string]uint64{}
 	}
-	if len(h.subs[user]) >= 8 {
-		return nil, func() bool { return false }, false, false
+	if len(h.subs[user]) >= 12 {
+		var oldestCh chan string
+		var oldestSeq uint64
+		for existing, seq := range h.subs[user] {
+			if oldestCh == nil || seq < oldestSeq {
+				oldestCh, oldestSeq = existing, seq
+			}
+		}
+		if oldestCh != nil {
+			delete(h.subs[user], oldestCh)
+			close(oldestCh)
+		}
 	}
 	wasOffline := len(h.subs[user]) == 0
 	ch := make(chan string, 16)
 	if h.subs[user] == nil {
-		h.subs[user] = map[chan string]bool{}
+		h.subs[user] = map[chan string]uint64{}
 	}
-	h.subs[user][ch] = true
+	h.seq++
+	h.subs[user][ch] = h.seq
 	return ch, func() bool {
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		if _, exists := h.subs[user][ch]; !exists {
+			return false
+		}
 		delete(h.subs[user], ch)
 		if len(h.subs[user]) == 0 {
 			delete(h.subs, user)

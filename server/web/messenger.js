@@ -59,7 +59,9 @@ function avatarNode(user,size='',kind='',presence=''){
  wrap.append(node,dot);
  return wrap;
 }
-function resetMessenger(){if(typeof clearComposerDrafts==='function')clearComposerDrafts();if(typeof resetAutoHelp==='function')resetAutoHelp();if(typeof closeConversationHelp==='function')closeConversationHelp();messengerEpoch++;friendList=[];aiFriends=[];friendsSerial++;roomsSerial++;clearTimeout(syncTimer);clearTimeout(aiPollTimer);clearTimeout(agentPollTimer);aiPollTimer=agentPollTimer=null;activeAIRequest=activeAgentJob=null;aiCatalog={enabled:false,default_model_id:'',models:[]};displayedMessages=[];drafts.clear();currentTab='friends';previousMainTab='friends';$('workspace').classList.remove('chat-open');$('friend-list').replaceChildren();$('my-profile').replaceChildren();$('settings-profile').replaceChildren();$('ai-tab-friends')?.replaceChildren();$('ai-room-list')?.replaceChildren();$('list-search').value='';$('ai-controls').hidden=true;syncAITabAvailability();lastReadSent=readSending=0;}
+let sseReconnectTimer=null,sseOfflineTimer=null,sseRetryDelay=2000,lastSSEAt=0;
+function clearSSETimers(){clearTimeout(sseReconnectTimer);clearTimeout(sseOfflineTimer);sseReconnectTimer=sseOfflineTimer=null;}
+function resetMessenger(){if(typeof clearComposerDrafts==='function')clearComposerDrafts();if(typeof resetAutoHelp==='function')resetAutoHelp();if(typeof closeConversationHelp==='function')closeConversationHelp();messengerEpoch++;clearSSETimers();lastSSEAt=0;sseRetryDelay=2000;friendList=[];aiFriends=[];friendsSerial++;roomsSerial++;clearTimeout(syncTimer);clearTimeout(aiPollTimer);clearTimeout(agentPollTimer);aiPollTimer=agentPollTimer=null;activeAIRequest=activeAgentJob=null;aiCatalog={enabled:false,default_model_id:'',models:[]};displayedMessages=[];drafts.clear();currentTab='friends';previousMainTab='friends';$('workspace').classList.remove('chat-open');$('friend-list').replaceChildren();$('my-profile').replaceChildren();$('settings-profile').replaceChildren();$('ai-tab-friends')?.replaceChildren();$('ai-room-list')?.replaceChildren();$('list-search').value='';$('ai-controls').hidden=true;syncAITabAvailability();lastReadSent=readSending=0;}
 async function enter(user){
  currentUser=user;$('login-screen').hidden=true;$('workspace').hidden=false;$('account-name').textContent=user.username;$('admin-button').hidden=!['admin','superadmin'].includes(user.role);$('settings-button').hidden=user.role!=='superadmin';
  switchTab('friends',false);connectEvents();await Promise.all([refreshFriends(),refreshRooms(),refreshAICatalog(),refreshAIFriends()]);
@@ -68,13 +70,47 @@ async function enter(user){
 }
 function setConnection(text,ok){$('connection').textContent=text;$('connection').classList.toggle('connected',!!ok);}
 function scheduleSync(){clearTimeout(syncTimer);syncTimer=setTimeout(async()=>{if(!currentUser)return;try{await Promise.all([refreshFriends(),refreshRooms(),refreshAICatalog(),refreshAIFriends()]);if(currentRoom&&!document.hidden)await reloadMessages();}catch(e){toast(e.message);}},180);}
-function connectEvents(){if(stream)stream.close();stream=new EventSource('/api/events');
- stream.addEventListener('ready',()=>{setConnection('실시간 연결됨',true);scheduleSync();});
- stream.addEventListener('sync',()=>{if(typeof checkConversationHelp==='function')checkConversationHelp();scheduleSync();});
- stream.addEventListener('heartbeat',()=>{if(!document.hidden)scheduleSync();});
- stream.addEventListener('logout',()=>{resetSession();toast('세션이 종료되었습니다. 다시 로그인해 주세요.');});
- stream.onerror=()=>setConnection('연결 복구 중',false);
+function markSSEAlive(){
+ clearTimeout(sseOfflineTimer);sseOfflineTimer=null;
+ clearTimeout(sseReconnectTimer);sseReconnectTimer=null;
+ sseRetryDelay=2000;lastSSEAt=Date.now();
+ setConnection('실시간 연결됨',true);
 }
+function scheduleSSEReconnect(){
+ if(!currentUser||sseReconnectTimer)return;
+ const delay=sseRetryDelay,epoch=messengerEpoch;
+ sseRetryDelay=Math.min(sseRetryDelay*2,10000);
+ sseReconnectTimer=setTimeout(()=>{sseReconnectTimer=null;if(currentUser&&epoch===messengerEpoch)connectEvents();},delay);
+}
+function connectEvents(){
+ if(!currentUser)return;
+ clearTimeout(sseReconnectTimer);sseReconnectTimer=null;
+ if(stream){try{stream.close();}catch{}}
+ const epoch=messengerEpoch,es=new EventSource('/api/events');
+ stream=es;
+ es.addEventListener('ready',()=>{if(stream!==es||epoch!==messengerEpoch)return;markSSEAlive();scheduleSync();});
+ es.addEventListener('sync',()=>{if(stream!==es||epoch!==messengerEpoch)return;markSSEAlive();if(typeof checkConversationHelp==='function')checkConversationHelp();scheduleSync();});
+ es.addEventListener('heartbeat',()=>{if(stream!==es||epoch!==messengerEpoch)return;markSSEAlive();if(!document.hidden)scheduleSync();});
+ es.addEventListener('logout',()=>{if(stream!==es||epoch!==messengerEpoch)return;resetSession();toast('세션이 종료되었습니다. 다시 로그인해 주세요.');});
+ es.onerror=()=>{
+  if(stream!==es||epoch!==messengerEpoch||!currentUser)return;
+  if(!sseOfflineTimer){
+   sseOfflineTimer=setTimeout(()=>{sseOfflineTimer=null;if(stream===es&&currentUser&&es.readyState!==EventSource.OPEN)setConnection('연결 복구 중',false);},4000);
+  }
+  if(es.readyState===EventSource.CLOSED){
+   try{es.close();}catch{}
+   scheduleSSEReconnect();
+  }
+ };
+}
+function ensureSSEHealthy(){
+ if(!currentUser||document.hidden)return;
+ if(!stream||stream.readyState===EventSource.CLOSED||(lastSSEAt>0&&Date.now()-lastSSEAt>40000)){
+  sseRetryDelay=2000;connectEvents();
+ }
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)ensureSSEHealthy();});
+window.addEventListener('online',()=>ensureSSEHealthy());
 async function refreshFriends(){const seq=++friendsSerial,epoch=messengerEpoch;const rows=await api('/friends');if(!currentUser||epoch!==messengerEpoch||seq!==friendsSerial)return;friendList=rows;const me=rows.find(u=>u.id===currentUser.id);if(me)currentUser={...currentUser,...me};renderFriends();renderSettingsProfile();if(currentRoom?.kind==='ai'){updateChatHeader();renderTimeline();}}
 async function refreshAIFriends(){try{aiFriends=await api('/ai/friends');}catch(e){aiFriends=[];if(e.status===401)throw e;}if(currentUser){if(aiFriends[0]){currentUser.ai_avatar_revision=aiFriends[0].avatar_revision||'';currentUser.ai_status_message=aiFriends[0].status_message||'';}syncAITabAvailability();renderFriends();renderAITab();if(currentRoom?.kind==='ai'){updateChatHeader();renderTimeline();}}}
 async function openAIFriend(profile){if(!profile?.available){toast(profile?.unavailable_reason||'현재 AI 친구를 사용할 수 없습니다.');return;}const out=await api('/ai/friends/'+encodeURIComponent(profile.id)+'/open','POST',{});await refreshRooms();switchTab(isAIEnabled()?'ai':'chats',false);const room=roomList.find(r=>r.id===out.id);if(room)await selectRoom(room);}

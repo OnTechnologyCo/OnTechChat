@@ -1,3 +1,19 @@
+# 완료 — 2026-12-05 실시간 SSE '연결 복구 중' 반복 끊김 원인 수정 (v1.15.50)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.50` / 트레이 `1.15.50` / Android `1.8.14` (`versionCode 194`).
+- **원인 분석**:
+  1. `server/chat.go`: `send()`에서 `rc.SetWriteDeadline(time.Now().Add(10s))`를 설정한 뒤 해제(`time.Time{}`)하지 않고 20초 하트비트를 대기해, HTTPS(HTTP/2) 및 장기 스트림에서 10초 뒤 `i/o timeout`으로 SSE가 반복 종료됨.
+  2. `server/main.go` / `server/auto_https.go`: `http.Server`의 `ReadTimeout: 90s`가 SSE 스트림에서 해제되지 않아 90초마다 연결이 끊어짐.
+  3. `server/app.go`: 사용자당 SSE 상한(8개) 도달 시 `429`를 반환해 `EventSource`가 영구 `CLOSED` 상태에 빠질 수 있었음.
+  4. `server/web/messenger.js`: `EventSource.onerror` 즉시 `'연결 복구 중'`을 표시해 일시적 네트워크 전환에도 문구가 깜빡였고, `CLOSED` 상태 자동 재연결 및 포그라운드 복귀(`visibilitychange`/`online`) 점검이 없었음.
+- **수정 내용**:
+  - `server/chat.go`, `server/messenger.go`: SSE 진입 시 `SetReadDeadline(time.Time{})`·`SetWriteDeadline(time.Time{})` 해제, 각 전송 직후 WriteDeadline 즉시 해제, `retry: 2000` 및 15초 하트비트 적용, 접속/해제 알림은 본인 제외(`directoryChangedExcept`)로 중복 `sync` 제거.
+  - `server/app.go`: 사용자당 상한(12개) 도달 시 `429` 대신 가장 오래된 유휴 채널을 정리·교체해 새 연결이 항상 성립하도록 수정.
+  - `server/web/messenger.js`: 4초 유예 후에만 `'연결 복구 중'` 표시(깜빡임 방지), `EventSource.CLOSED` 시 지수 백오프(2s→4s→8s→10s) 자동 재연결, 탭/앱 복귀(`visibilitychange`)·네트워크 복구(`online`) 시 즉시 연결 점검·복구.
+- **검증 및 배포 파일** (실제 운영 HTTPS/모바일 장시간 유지 확인은 설치 후 검증 필요):
+  - `node --check server/web/messenger.js`, `server` SSE·프로필·메신저 테스트(`TestSSESurvivesServerReadTimeoutAndEvictsStaleSubscribers`, `TestSSERealtimeAndLogout` 포함 10건 통과, `6.877s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.50` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.50-x64.exe`: `34416249` bytes / SHA256 `553df9dcb3baab11274ceaaaa0315ca1640b43fbae77fd08a0eb542eeaf9c7d1`.
+
 # 완료 — 2026-12-05 온테크 AI 자율 정체성·기억·감정 상태표시 및 자율 프로필 이미지 변경 (v1.15.49)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.49` / 트레이 `1.15.49` / Android `1.8.14` (`versionCode 194`).

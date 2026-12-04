@@ -81,11 +81,16 @@ func (a *App) profileWithPresence(u User) map[string]any {
 	return p
 }
 func (a *App) directoryChanged() {
+	a.directoryChangedExcept("")
+}
+func (a *App) directoryChangedExcept(excludeUser string) {
 	a.invalidateConversationHelp()
 	ids := []string{}
 	_ = a.store.view(func(st *State) error {
 		for id := range st.Users {
-			ids = append(ids, id)
+			if id != excludeUser {
+				ids = append(ids, id)
+			}
 		}
 		return nil
 	})
