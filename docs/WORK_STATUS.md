@@ -8,6 +8,7 @@
   - `server/ai_media.go`: `prepareAIMedia`에서 AI가 생성해 올린 이미지 메시지(`UserID == ""` 또는 `AgentJobID`/`AIRequestID` 존재)는 다음 턴의 사용자 업로드가 아닌 `Historical: true`로 구분해, 이미지 생성 직후 다음 일반 텍스트 질문이 `AI_IMAGE_PROVIDER_UNSUPPORTED`로 막히지 않도록 수정.
   - `server/agent_jobs.go`: `finishSuccess` 완료 직후 `m.app.changed(q.RoomID)`를 호출해 AI 답변과 생성 이미지가 새로고침 없이 채팅창에 즉시 표시되도록 수정.
   - `server/agent_planner.go`: 이미지 생성 프롬프트에 Antigravity `generate_image`/`image-generator` 및 Codex `image_gen`을 명시하고, 미지원 CLI(Claude Code 등)는 생성했다고 주장하지 않도록 지침 보강.
+- **Google Play Console 내부 테스트 테스터 추가 완료** (`AI MCP 내부 테스터` 총 5명, 로컬 `docs/play-store/testers.csv` 동기화, 내부 테스트 링크 `https://play.google.com/apps/internaltest/4699958691080695265`).
 - **검증 및 배포 파일** (실제 PC 설치 후 채팅창 확인은 설치 후 검증 필요):
   - `server` 테스트(`TestAntigravityBridgeAndDirectImageCollection` 포함 24건 통과, `4.355s`), `tray` 테스트(`TestCollectTrayAntigravityImages` 포함 전체 통과, `1.816s`).
   - `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.47` 검증).
