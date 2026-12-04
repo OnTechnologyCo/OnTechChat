@@ -66,9 +66,30 @@ func encodeAntigravityStreamInput(prompt string) (string, error) {
 }
 
 func extractAntigravityErrorText(diagnostic []byte) string {
+	var nonJSON []string
 	for _, line := range bytes.Split(diagnostic, []byte("\n")) {
 		line = bytes.TrimSpace(line)
-		if len(line) == 0 || line[0] != '{' {
+		if len(line) == 0 {
+			continue
+		}
+		if bytes.HasPrefix(line, []byte("AGY_ERROR:")) {
+			payload := bytes.TrimSpace(bytes.TrimPrefix(line, []byte("AGY_ERROR:")))
+			var agyErr struct {
+				ShortError string `json:"short_error"`
+				Status     string `json:"status"`
+			}
+			if json.Unmarshal(payload, &agyErr) == nil {
+				if strings.TrimSpace(agyErr.ShortError) != "" {
+					return strings.TrimSpace(agyErr.ShortError)
+				}
+				if strings.TrimSpace(agyErr.Status) != "" {
+					return strings.TrimSpace(agyErr.Status)
+				}
+			}
+			return string(payload)
+		}
+		if line[0] != '{' {
+			nonJSON = append(nonJSON, string(line))
 			continue
 		}
 		var env struct {
@@ -87,6 +108,9 @@ func extractAntigravityErrorText(diagnostic []byte) string {
 		if strings.TrimSpace(env.Error) != "" {
 			return strings.TrimSpace(env.Error)
 		}
+	}
+	if len(nonJSON) > 0 {
+		return strings.Join(nonJSON, "\n")
 	}
 	return string(diagnostic)
 }
@@ -115,6 +139,8 @@ func antigravityFailureWithBridge(ctx context.Context, diagnostic []byte, usedBr
 		code, message = "AI_CLI_VERSION_UNSUPPORTED", "설치 PC의 Antigravity CLI 버전이 실행 옵션을 지원하지 않습니다. agy를 업데이트한 뒤 다시 확인하세요."
 	case strings.Contains(text, "conflicts with --effort"), strings.Contains(text, "--effort is not supported"), strings.Contains(text, "invalid model"), strings.Contains(text, "unknown model"), strings.Contains(text, "model not found"), strings.Contains(text, "not recognized as a known model"), strings.Contains(text, "invalid effort"), strings.Contains(text, "unsupported effort"):
 		code, message = "AI_CLI_MODEL_REJECTED", "Antigravity CLI가 선택한 모델 또는 추론 강도를 거부했습니다. 모델을 default로 두거나 agy models에 표시된 이름을 사용하세요."
+	case strings.Contains(text, "invalid_argument"), strings.Contains(text, "json_schema"), strings.Contains(text, "cannot be empty"):
+		code, message = "AGENT_PLANNER_SCHEMA", "Antigravity CLI가 구조화 응답 스키마를 거부했습니다."
 	case strings.Contains(text, "429"), strings.Contains(text, "rate limit"), strings.Contains(text, "quota"), strings.Contains(text, "resource_exhausted"), strings.Contains(text, "overloaded"):
 		code, message = "AI_RATE_LIMITED", "Antigravity AI 사용 한도 또는 일시적 혼잡으로 응답하지 못했습니다. 잠시 후 다시 시도하세요."
 	}

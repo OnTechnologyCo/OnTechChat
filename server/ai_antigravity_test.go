@@ -232,4 +232,44 @@ func TestAntigravityModelEffortFallbackAndFailureClassification(t *testing.T) {
 	if !errors.As(unrelatedErr, &ae) || ae.Code != "AI_CLI_FAILED" {
 		t.Fatalf("expected AI_CLI_FAILED for unrelated error mentioning login, got %+v", unrelatedErr)
 	}
+
+	// 6. Gemini JSON schema must NEVER contain empty strings inside any enum, and "none" decodes to empty
+	for name, rawSchema := range map[string]string{"agentPlannerSchema": agentPlannerSchema, "codexAgentSchema": codexAgentSchema()} {
+		var parsed any
+		if err := json.Unmarshal([]byte(rawSchema), &parsed); err != nil {
+			t.Fatalf("%s invalid JSON: %v", name, err)
+		}
+		var checkEnums func(any)
+		checkEnums = func(v any) {
+			switch x := v.(type) {
+			case map[string]any:
+				if enumRaw, ok := x["enum"].([]any); ok {
+					for _, item := range enumRaw {
+						if s, ok := item.(string); ok && s == "" {
+							t.Fatalf("%s contains forbidden empty string in enum", name)
+						}
+					}
+				}
+				for _, child := range x {
+					checkEnums(child)
+				}
+			case []any:
+				for _, child := range x {
+					checkEnums(child)
+				}
+			}
+		}
+		checkEnums(parsed)
+	}
+	turn, err := decodeAgentTurn([]byte(`{"final":"안녕","tool_calls":[],"ai_avatar_action":"none","ai_mood":"none"}`))
+	if err != nil || turn.AIAvatarAction != "" || turn.AIMood != "" || turn.Final != "안녕" {
+		t.Fatalf("expected none values to normalize to empty, got %+v err=%v", turn, err)
+	}
+
+	// 7. AGY_ERROR INVALID_ARGUMENT extracts cleanly as AGENT_PLANNER_SCHEMA (allows direct fallback)
+	agySchemaErr := []byte("AGY_ERROR: {\"short_error\":\"INVALID_ARGUMENT (code 400): enum[0]: cannot be empty\",\"status\":\"INVALID_ARGUMENT\",\"error_code\":400}\n{\"event\":\"init\",\"init\":{\"tools\":[\"list_plugin_accounts\"]}}\n")
+	schemaErr := antigravityFailureWithBridge(context.Background(), agySchemaErr, true)
+	if !errors.As(schemaErr, &ae) || ae.Code != "AGENT_PLANNER_SCHEMA" || !canFallbackToDirectChat(schemaErr) {
+		t.Fatalf("expected AGENT_PLANNER_SCHEMA fallback-eligible error, got %+v", schemaErr)
+	}
 }

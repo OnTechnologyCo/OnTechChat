@@ -1,3 +1,18 @@
+# 완료 — 2026-12-05 Antigravity CLI AI 대화 실패(Gemini 빈 문자열 enum 스키마 400 거부) 수정 (v1.15.53)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.53` / 트레이 `1.15.53` / Android `1.8.15` (`versionCode 195`).
+- **원인 (설정 테스트는 성공하는데 실제 AI 대화만 실패하던 문제)**:
+  1. `v1.15.48`~`v1.15.49`에서 추가된 `agentPlannerSchema`의 `ai_avatar_action`·`ai_mood` enum에 빈 문자열 `""`가 포함되어 있었고, Gemini 백엔드(`Antigravity CLI`)는 JSON Schema `enum` 내 빈 문자열을 `INVALID_ARGUMENT (code 400): enum[0]: cannot be empty`로 거부함. 설정의 '실제 호출 테스트'는 `--json-schema`를 전달하지 않아 성공했으나, 실제 AI 채팅은 `agentPlannerSchema`를 사용해 매번 실패.
+  2. `server/ai_antigravity.go`: `AGY_ERROR:` 줄을 파싱하지 못해 `init` 이벤트 stdout까지 오류 텍스트로 섞여 오분류할 수 있었음.
+- **수정 내용**:
+  - `server/agent_planner.go`: `agentPlannerSchema`의 `ai_avatar_action`·`ai_mood` enum에서 `""`를 제거하고 `"none"`으로 교체, `decodeAgentTurn`에서 `"none"`과 `""`를 동일하게 변경 없음으로 정규화(Antigravity/Codex/Claude 호환).
+  - `server/ai_antigravity.go`: `extractAntigravityErrorText`가 `AGY_ERROR:` JSON의 `short_error`와 비-JSON stderr만 우선 추출하도록 개선하고, `INVALID_ARGUMENT`/`cannot be empty` 스키마 거부를 `AGENT_PLANNER_SCHEMA`(직접 채팅 폴백 가능)로 분류.
+  - `server/ai_antigravity_test.go`: `agentPlannerSchema`·`codexAgentSchema()` 전체에 빈 문자열 enum이 없음을 검증하는 회귀 테스트와 `AGY_ERROR` 파싱 테스트 추가.
+- **검증 및 배포 파일**:
+  - 실제 PC의 `agy.exe`로 수정된 `--json-schema` 직접 실행 검증 (`EXIT: 0`, `status: SUCCESS`, `structured_output` 정상 반환).
+  - `build.ps1 -Target Server -Validation Core` 전체 통과 (`ontechdev.com/ontechchat/server` + `installer` 테스트 통과, payload 30개, Inno Setup `1.15.53` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.53-x64.exe`: SHA256 `7e42e24cac14b8a04dfca2b9b573a5009f1b93ceb3d3cf64a826fe4ae4d85dba`.
+
 # 완료 — 2026-12-05 HTTPS 서버에서 트레이 로컬 AI CLI 브리지 등록 실패(Antigravity 로그인 오인 오류) 수정 (v1.15.52)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.52` / 트레이 `1.15.52` / Android `1.8.15` (`versionCode 195`).
