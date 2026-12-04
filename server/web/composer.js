@@ -23,7 +23,7 @@ function composerIsCurrent(d){return currentUser?.id===d.owner&&currentRoom?.id=
 function composerCanSend(){
  const r=currentRoom;if(!r||!currentUser||!['chat','direct','ai'].includes(r.kind)||r.can_send===false)return false;
  if(r.kind==='ai'){
-  if(!aiCatalog.enabled||!aiModel(r.ai_model_id))return false;
+  if(!aiCatalog.enabled||!effectiveAIModel(r))return false;
   if([activeAIRequest,activeAgentJob].some(q=>q&&q.room_id===r.id&&['queued','planning','running'].includes(q.status)))return false;
  }
  return true;
@@ -34,7 +34,8 @@ function syncComposer(){
  $('send-button').disabled=!composerCanSend()||busy||(!$('message-text').value.trim()&&!d?.items.length);
  $('send-button').classList.toggle('sending',busy);$('send-button').setAttribute('aria-label',busy?'전송 중':'메시지 보내기');
  $('clear-ai-chat').disabled=busy;
- const state=$('composer-status');state.textContent=d?.error||'';state.hidden=!state.textContent;
+ const aiUnavailable=currentRoom?.kind==='ai'&&!d?.error?(!aiCatalog.enabled?'관리자가 AI 대화를 활성화해야 합니다.':(!effectiveAIModel(currentRoom)?(aiFriends[0]?.unavailable_reason||'사용 가능한 AI 모델이 없습니다. 서버 설정 → AI 대화에서 설정 확인을 눌러 주세요.'):'')):'';
+ const state=$('composer-status');state.textContent=d?.error||aiUnavailable||'';state.hidden=!state.textContent;
  $('message-form').setAttribute('aria-busy',String(busy));
 }
 function renderComposerAttachments(){

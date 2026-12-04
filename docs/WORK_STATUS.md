@@ -1,3 +1,13 @@
+# 완료 — 2026-12-05 AI 대화 전송 버튼 비활성화 수정 (v1.15.43)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.43` / 트레이 `1.15.43` / Android `1.8.13` (`versionCode 193`).
+- **AI 대화 전송 버튼 수정** (`server/web/composer.js`):
+  - `composerCanSend()`가 `effectiveAIModel(r)` 대신 구 `aiModel(r.ai_model_id)`를 검사해 기존 AI 방에서 입력해도 `#send-button`이 비활성화되던 버그를 수정.
+  - `syncComposer()`에서 서버에 사용 가능한 AI 모델이 없을 때 `#composer-status`에 한국어 사유(`aiFriends[0].unavailable_reason`)를 입력창 바로 위에 표시하도록 보강.
+- **검증 및 배포 파일**:
+  - `node --check server/web/composer.js`, `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.43` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.43-x64.exe`: `34384144` bytes / SHA256 `2e1cd0c61e998fe96773f3da4a277d14b5afa78a1c6263dd71eb84131e887e24`.
+
 # 완료 — 2026-12-05 Antigravity CLI 모델·추론 충돌 수정 및 트레이 메뉴 정리 (v1.15.42)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.42` / 트레이 `1.15.42` / Android `1.8.13` (`versionCode 193`).
