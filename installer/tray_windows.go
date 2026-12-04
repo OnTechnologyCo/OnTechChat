@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
@@ -73,7 +74,7 @@ func launchTrayAsDesktopUser(p paths) error {
 	si := syscall.StartupInfo{Desktop: wide(`winsta0\default`), Flags: 1, ShowWindow: 0}
 	si.Cb = uint32(unsafe.Sizeof(si))
 	var pi syscall.ProcessInformation
-	r, _, e = advapi.NewProc("CreateProcessWithTokenW").Call(uintptr(primary), 0, ptr(exe), uintptr(unsafe.Pointer(&line[0])), 0x08000400, env, ptr(wide(p.program)), uintptr(unsafe.Pointer(&si)), uintptr(unsafe.Pointer(&pi)))
+	r, _, e = advapi.NewProc("CreateProcessWithTokenW").Call(uintptr(primary), 0, ptr(exe), uintptr(unsafe.Pointer(&line[0])), 0x08000400, env, ptr(wide(filepath.Dir(p.program))), uintptr(unsafe.Pointer(&si)), uintptr(unsafe.Pointer(&pi)))
 	runtime.KeepAlive(exe)
 	runtime.KeepAlive(line)
 	runtime.KeepAlive(si)

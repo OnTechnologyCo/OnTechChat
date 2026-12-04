@@ -216,3 +216,69 @@ func TestStopOnlyExactInstalledProcesses(t *testing.T) {
 		t.Fatal("prefix path accepted")
 	}
 }
+
+func TestStopInstalledSubdirProcessAndReplaceRetry(t *testing.T) {
+	root := t.TempDir()
+	self, e := os.Executable()
+	if e != nil {
+		t.Fatal(e)
+	}
+	installed := filepath.Join(root, "installed")
+	codexDir := filepath.Join(installed, "codex")
+	if e = os.MkdirAll(codexDir, 0755); e != nil {
+		t.Fatal(e)
+	}
+	helperExe := filepath.Join(codexDir, "codex.exe")
+	if e = copyFile(self, helperExe); e != nil {
+		t.Fatal(e)
+	}
+	ready := filepath.Join(installed, "helper-ready")
+	cmd := exec.Command(helperExe, "-test.run=^TestOwnedProcessFixture$")
+	cmd.Dir = installed // Holds an open directory handle on installed, blocking os.Rename until stopped.
+	cmd.Env = append(os.Environ(), "ONTECH_PROCESS_FIXTURE="+ready)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if e = cmd.Start(); e != nil {
+		t.Fatal(e)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, e = os.Stat(ready); e == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("helper fixture startup timeout")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	stage := filepath.Join(root, "stage")
+	if e = os.MkdirAll(stage, 0755); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(stage, "marker.txt"), []byte("updated"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	p := paths{program: installed, exe: filepath.Join(installed, "bin", "OnTechChat.Server.exe")}
+	if !ownedRuntimePath(p, helperExe) {
+		t.Fatal("installed subdir executable not recognized as owned")
+	}
+	if ownedRuntimePath(p, filepath.Join(root, "installed2", "codex", "codex.exe")) {
+		t.Fatal("sibling prefix directory wrongly accepted")
+	}
+	// Replace triggers stopOwnedProcesses via retry callback even if a child process is still running.
+	backup, e := replaceProgramWithRetry(stage, installed, func() error { return stopOwnedProcesses(p) })
+	if e != nil {
+		t.Fatalf("replaceProgramWithRetry failed: %v", e)
+	}
+	t.Cleanup(func() { _ = removeTree(backup) })
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("owned subdir process survived")
+	}
+	if b, e := os.ReadFile(filepath.Join(installed, "marker.txt")); e != nil || string(b) != "updated" {
+		t.Fatalf("replacement missing updated content: %q %v", string(b), e)
+	}
+}

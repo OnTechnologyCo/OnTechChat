@@ -163,6 +163,7 @@ func install(p paths) (err error) {
 				}
 			}
 			recovery := serviceCommand("config", serviceName, "start=", "delayed-auto")
+			recovery = errors.Join(recovery, serviceCommand("failure", serviceName, "reset=", "86400", "actions=", "restart/5000/restart/15000/restart/60000"))
 			recovery = errors.Join(recovery, startService())
 			if recovery != nil {
 				err = errors.Join(err, fmt.Errorf("기존 서버 재시작: %w", recovery))
@@ -177,7 +178,7 @@ func install(p paths) (err error) {
 	if err = writeRecord(filepath.Join(stage, "install-record.json"), p); err != nil {
 		return err
 	}
-	backup, err := replaceProgram(stage, p.program)
+	backup, err := replaceProgramWithRetry(stage, p.program, func() error { return stopOwnedProcesses(p) })
 	if err != nil {
 		recoveryReady = backup == ""
 		return err

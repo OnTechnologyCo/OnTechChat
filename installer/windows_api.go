@@ -180,12 +180,15 @@ func waitState(target uint32, timeout time.Duration) error {
 	return fmt.Errorf("service did not reach state %d before timeout", target)
 }
 func stopService() error {
+	return stopServiceWithTimeout(40 * time.Second)
+}
+func stopServiceWithTimeout(timeout time.Duration) error {
 	exists, s, _, e := queryService()
 	if e != nil || !exists || s == 1 {
 		return e
 	}
 	if s == 2 {
-		if e = waitState(4, 30*time.Second); e != nil {
+		if e = waitState(4, timeout); e != nil {
 			return e
 		}
 	}
@@ -194,7 +197,7 @@ func stopService() error {
 			return e
 		}
 	}
-	return waitState(1, 40*time.Second)
+	return waitState(1, timeout)
 }
 func startService() error {
 	exists, s, _, e := queryService()

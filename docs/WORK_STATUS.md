@@ -1,3 +1,21 @@
+# 완료 — 2026-12-05 설치·업데이트 시 실행 중인 서버·트레이 자동 종료 개선 및 GitHub v1.15.39 릴리스
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.39` / Android `1.8.13` (`versionCode 193`).
+- **설치·업데이트 자동 종료 개선**:
+  - `installer/lifecycle_windows.go`:
+    - 관리자 설치기 프로세스 토큰에 `SeDebugPrivilege`를 활성화하여 `LocalService` / `SYSTEM` / 타 세션에서 실행 중인 소유 프로세스 접근 시 `Access Denied` 오류 없이 정상 종료·정리 가능하도록 수정.
+    - 2단계 핸들 열기(`PROCESS_QUERY_LIMITED_INFORMATION`로 전체 경로 검증 후 일치하는 소유 프로세스에만 `PROCESS_TERMINATE|SYNCHRONIZE` 적용) 및 `ownedRuntimePath`를 설치 폴더(`p.program\...`) 전체 하위 실행 파일까지 확장(이미지 이름만으로 타 프로그램 종료 금지 규칙 유지).
+    - 트레이 창 클래스(`FindWindowW`)에 정상 `WM_CLOSE`를 먼저 보내 작업표시줄 아이콘을 깔끔히 정리한 뒤 최대 5회 수렴 패스로 잔여 프로세스 종료 확인, `EnumWindows` 콜백 단일 등록으로 콜백 슬롯 누수 제거.
+    - 서비스 실패 자동 복구(`sc failure`)를 업데이트 중 임시 해제하고 롤백/설치 완료 시 복구, `stopServiceWithTimeout(12s)` 적용.
+    - `replaceProgramWithRetry` / `renameWithRetry`: Windows 디렉터리 일시 잠금 시 최대 20회(5초) 재시도 및 중간 재종료 콜백 실행.
+  - `installer/tray_windows.go`: 트레이 시작 작업 디렉터리를 설치 폴더(`p.program`) 밖(`filepath.Dir(p.program)`)으로 변경해 불필요한 폴더 잠금 방지.
+  - `installer/OnTechChat.iss`: 설치 진행 문구에 실행 중인 서버·트레이 자동 종료 안내 반영.
+- **검증 및 배포 파일**:
+  - `installer` 전체 Windows 회귀 테스트 26건 통과(`TestStopOnlyExactInstalledProcesses`, 신규 `TestStopInstalledSubdirProcessAndReplaceRetry` 포함, `16.523s`).
+  - `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.39` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.39-x64.exe`: `34402490` bytes / SHA256 `a0b382c46ec6f71f959cc29749693a762a00b8218a83baa858e6b21e8db5b159`.
+  - 실제 실행 중인 운영 서버 위에서 UAC 덮어쓰기 업데이트 확인은 별도 수행 필요.
+
 # 완료 — GitHub v1.15.38 정식 릴리스 게시 (2026-12-05 00:06 KST)
 
 - 소스 커밋 및 태그: `e69993906cfd4ca034c19c1f70648e039e0bad06` (`main`, 태그 `v1.15.38`).
