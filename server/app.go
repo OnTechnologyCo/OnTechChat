@@ -370,6 +370,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/ai/friends", auth(a.aiFriends))
 	mux.HandleFunc("GET /api/ai/avatar", auth(a.aiAvatar))
 	mux.HandleFunc("PATCH /api/ai/profile", auth(a.updateAIProfile))
+	mux.HandleFunc("DELETE /api/ai/memories", auth(a.clearAIMemories))
 	mux.HandleFunc("POST /api/ai/friends/{id}/open", auth(a.openAIFriend))
 	mux.HandleFunc("PATCH /api/ai/friends/{id}/default-room", auth(a.setAIFriendDefaultRoom))
 	mux.HandleFunc("POST /api/rooms/ai", auth(a.createAIRoom))

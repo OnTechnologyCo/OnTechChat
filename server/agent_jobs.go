@@ -439,15 +439,17 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 		}
 		m.updateProgress(q.ID, agentPlanning, turnNo, len(results), "AI가 다음 작업을 계획하고 있습니다.")
 		programs := []AgentProgramToolInfo{}
+		var persona *AgentPersonaContext
 		_ = m.app.store.view(func(st *State) error {
 			if currentUser, ok := st.Users[q.OwnerID]; ok {
 				programs = agentProgramCatalog(st, currentUser)
 			}
+			persona = buildAgentPersonaSnapshot(st, q.OwnerID)
 			return nil
 		})
 		turn, planErr := m.app.agentPlanner.Next(ctx, provider, model, q.Effort, AgentPlannerInput{
 			Request: q.RequestText, ProjectName: project.Name, Policy: policy,
-			Conversation: conversation, Files: files, Programs: programs,
+			Conversation: conversation, AIPersona: persona, Files: files, Programs: programs,
 			Results: results, Turn: turnNo, WorkDir: root,
 		})
 		if (planErr != nil || (len(turn.ToolCalls) == 0 && strings.TrimSpace(turn.Final) == "")) &&
@@ -461,7 +463,7 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 			directMsgs = append(directMsgs, AIWireMessage{Role: "user", Content: q.RequestText})
 			if res, directErr := m.app.aiExecutor.Execute(ctx, provider, model, q.Effort, directMsgs); directErr == nil && strings.TrimSpace(res.Content) != "" {
 				avatarAction := detectFallbackAIAvatarAction(q.RequestText, media)
-				if err = m.finishSuccessWithAvatar(q, strings.TrimSpace(res.Content), avatarAction, media); err != nil {
+				if err = m.finishSuccessWithPersona(q, strings.TrimSpace(res.Content), AgentPlannerTurn{}, avatarAction, media); err != nil {
 					m.finishError(q, AIExecutionError{Code: "AGENT_STORAGE_FAILED", Public: "작업 결과를 저장하지 못했습니다."})
 				}
 				return
@@ -477,11 +479,8 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 				m.finishError(q, AIExecutionError{Code: "AGENT_EMPTY_FINAL", Public: "AI가 작업 결과를 반환하지 않았습니다."})
 				return
 			}
-			avatarAction := turn.AIAvatarAction
-			if avatarAction == "" {
-				avatarAction = detectFallbackAIAvatarAction(q.RequestText, media)
-			}
-			if err = m.finishSuccessWithAvatar(q, final, avatarAction, media); err != nil {
+			fallbackAvatar := detectFallbackAIAvatarAction(q.RequestText, media)
+			if err = m.finishSuccessWithPersona(q, final, turn, fallbackAvatar, media); err != nil {
 				m.finishError(q, AIExecutionError{Code: "AGENT_STORAGE_FAILED", Public: "작업 결과를 저장하지 못했습니다."})
 			}
 			return
@@ -985,12 +984,12 @@ func applyAIAvatarChange(st *State, ownerID, action string, media *aiMedia) bool
 }
 
 func (m *agentJobManager) finishSuccess(q AgentJob, final string, inputs ...*aiMedia) error {
-	return m.finishSuccessWithAvatar(q, final, "", inputs...)
+	return m.finishSuccessWithPersona(q, final, AgentPlannerTurn{}, "", inputs...)
 }
 
-func (m *agentJobManager) finishSuccessWithAvatar(q AgentJob, final, aiAvatarAction string, inputs ...*aiMedia) error {
+func (m *agentJobManager) finishSuccessWithPersona(q AgentJob, final string, turn AgentPlannerTurn, fallbackAvatarAction string, inputs ...*aiMedia) error {
 	media := firstAIMedia(inputs)
-	avatarUpdated := false
+	sharedChanged, userChanged := false, false
 	err := m.app.commitAIMedia(q.OwnerID, q.RoomID, media, func(st *State, created *[]string) error {
 		current, ok := st.AgentJobs[q.ID]
 		if !ok || (current.Status != agentPlanning && current.Status != agentRunning) {
@@ -1021,7 +1020,7 @@ func (m *agentJobManager) finishSuccessWithAvatar(q AgentJob, final, aiAvatarAct
 				return e
 			}
 		}
-		avatarUpdated = applyAIAvatarChange(st, q.OwnerID, aiAvatarAction, media)
+		sharedChanged, userChanged = applyAIPersonaUpdate(st, q.OwnerID, turn, media, fallbackAvatarAction)
 		current.Status = agentCompleted
 		current.AnswerMessage = msg.ID
 		current.ErrorCode, current.Error = "", ""
@@ -1036,7 +1035,10 @@ func (m *agentJobManager) finishSuccessWithAvatar(q AgentJob, final, aiAvatarAct
 		return nil
 	})
 	if err == nil {
-		if avatarUpdated {
+		if sharedChanged {
+			m.app.directoryChanged()
+			m.app.changed(q.RoomID)
+		} else if userChanged {
 			m.app.changed(q.RoomID, q.OwnerID)
 		} else {
 			m.app.changed(q.RoomID)

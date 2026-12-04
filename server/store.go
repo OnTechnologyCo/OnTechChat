@@ -25,7 +25,9 @@ type User struct {
 	AvatarRevision           string          `json:"avatar_revision,omitempty"`
 	AIAvatarImage            string          `json:"ai_avatar_image,omitempty"`
 	AIAvatarRevision         string          `json:"ai_avatar_revision,omitempty"`
+	AIAvatarUpdatedAt        int64           `json:"ai_avatar_updated_at,omitempty"`
 	AIStatusMessage          string          `json:"ai_status_message,omitempty"`
+	AIMemoryNotes            []AIMemoryEntry `json:"ai_memory_notes,omitempty"`
 	Favorites                map[string]bool `json:"favorites,omitempty"`
 	PinnedRooms              map[string]bool `json:"pinned_rooms,omitempty"`
 	ID                       string          `json:"id"`

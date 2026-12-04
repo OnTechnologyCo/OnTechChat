@@ -295,6 +295,11 @@ body{letter-spacing:-.018em}
 .ai-profile-btn{flex-shrink:0;padding:7px 11px;border-radius:10px;border:1px solid #cbd5e1;background:#ffffff;color:#475569;font-size:11.5px;font-weight:650;cursor:pointer}
 .ai-profile-btn:hover{border-color:#4f46e5;color:#4f46e5;background:#eef2ff}
 .ai-self-avatar-box{margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0;display:flex;flex-direction:column;gap:8px}
+.ai-auto-note{display:block;font-size:11.5px;color:#4f46e5;margin-top:4px;font-weight:600}
+.ai-auto-check{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#1e293b;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;margin:4px 0 8px;cursor:pointer}
+.ai-memory-section{margin-top:14px;padding-top:12px;border-top:1px solid #e2e8f0}
+.ai-memory-section h3{font-size:13px;font-weight:700;color:#0f172a;margin:10px 0 6px}
+.ai-memory-list{margin:0 0 8px;padding-left:18px;font-size:12.5px;line-height:1.55;color:#334155;display:flex;flex-direction:column;gap:4px}
 
 @media(max-width:760px){
   .workspace{display:block;height:100dvh;position:relative}

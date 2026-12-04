@@ -13,6 +13,11 @@ const shownName=u=>u?.display_name||u?.username||'사용자';
 const roleLabel=role=>role==='superadmin'?'최고관리자':role==='admin'?'관리자':'';
 const roomTime=t=>{const d=new Date(t*1000),today=new Date();return d.toDateString()===today.toDateString()?d.toLocaleTimeString('ko-KR',{hour:'numeric',minute:'2-digit'}):d.toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'});};
 const presenceLabel=p=>({online:'온라인',away:'자리비움',busy:'바쁨',offline:'오프라인',working:'응답 중',ready:'대화 가능'}[p]||'오프라인');
+const aiMoodDisplay=m=>({
+ happy:'😊 기쁨',excited:'🎉 신남',focused:'🔥 집중',busy:'⚡ 바쁨',
+ tired:'😴 피곤',bored:'🥱 심심',curious:'🧐 호기심',calm:'😌 평온',
+ proud:'✨ 뿌듯',thoughtful:'🤔 사색',offline:'연결 필요'
+}[m]||'대화 가능');
 function presenceBadge(p,customLabel=''){
  const key=p||'offline';
  const badge=el('span','presence-badge '+key);
@@ -20,15 +25,21 @@ function presenceBadge(p,customLabel=''){
  return badge;
 }
 function currentAIAvatarRevision(){
- return currentUser?.ai_avatar_revision||aiFriends[0]?.avatar_revision||'';
+ return aiFriends[0]?.avatar_revision||currentUser?.ai_avatar_revision||'';
 }
 function currentAIStatusMessage(){
- return currentUser?.ai_status_message||aiFriends[0]?.status_message||'';
+ return currentUser?.ai_status_message||aiFriends[0]?.status_message||aiFriends[0]?.live_status_message||'';
+}
+function currentAIMood(){
+ const active=!!(activeAIRequest&&['queued','running'].includes(activeAIRequest.status))||!!(activeAgentJob&&['queued','planning','running'].includes(activeAgentJob.status));
+ if(active)return {mood:'focused',label:'🔥 작업 중…',presence:'working'};
+ const p=aiFriends[0];
+ if(!p?.available)return {mood:'offline',label:'연결 필요',presence:'offline'};
+ const mood=p.mood||'curious';
+ return {mood,label:aiMoodDisplay(mood),presence:p.presence||'online'};
 }
 function currentAIPresence(){
- const active=!!(activeAIRequest&&['queued','running'].includes(activeAIRequest.status))||!!(activeAgentJob&&['queued','planning','running'].includes(activeAgentJob.status));
- if(active)return 'working';
- return aiFriends[0]?.available?'online':'offline';
+ return currentAIMood().presence;
 }
 function avatarNode(user,size='',kind='',presence=''){
  const color=['mint','rose','violet','gold','slate','blue'].includes(user?.avatar_color)?user.avatar_color:'blue';
@@ -146,16 +157,16 @@ function renderAITab(){
   for(const p of aiRows){
    const row=el('div','ai-friend-card');
    const b=el('button','friend-row ai-friend-row');b.type='button';
-   const aiPresence=p.available?'online':'offline';
+   const aiPresence=p.available?(p.presence||'online'):'offline';
    b.append(avatarNode({display_name:p.name,avatar_revision:p.avatar_revision},'','ai',aiPresence));
    const text=el('span','row-text');
-   const statusPrefix=p.available?'대화 가능':'연결 필요';
-   const subText=p.available?(statusPrefix+' · '+(p.status_message||p.description||'AI 대화')):(p.unavailable_reason||'현재 사용 불가');
+   const moodText=p.available?aiMoodDisplay(p.mood||'curious'):'연결 필요';
+   const subText=p.available?(moodText+' · '+(p.status_message||p.live_status_message||p.description||'AI 대화')):(p.unavailable_reason||'현재 사용 불가');
    text.append(el('strong','',p.name),el('small','',subText));
    b.append(text);if(!p.available)b.classList.add('unavailable');
    b.addEventListener('click',()=>openAIFriend(p).catch(e=>toast(e.message)));
-   const editBtn=el('button','ai-profile-btn','아이콘');editBtn.type='button';editBtn.title='AI 프로필 아이콘·상태 변경';
-   editBtn.addEventListener('click',e=>{e.stopPropagation();editAIProfile().catch(err=>toast(err.message));});
+   const editBtn=el('button','ai-profile-btn','프로필');editBtn.type='button';editBtn.title='AI 프로필·감정·기억 보기';
+   editBtn.addEventListener('click',e=>{e.stopPropagation();showAIProfile();});
    row.append(b,editBtn);
    friendsBox.append(row);
   }
@@ -170,7 +181,7 @@ async function selectRoom(room,navigate=true){if(!room||!currentUser)return;if(c
  if(navigate&&location.protocol.startsWith('http'))history.pushState({room:room.id},'', '/?room='+encodeURIComponent(room.id));await reloadMessages(true);if(currentRoom?.id===room.id&&room.kind==='ai'){trackAIRequest(room.ai_request||null);trackAgentJob(room.agent_job||null);}
 }
 function closeConversation(navigate=true){if(typeof resetAutoHelp==='function')resetAutoHelp();if(currentRoom)drafts.set(currentRoom.id,$('message-text').value);currentRoom=null;loadingSerial++;displayedMessages=[];clearTimeout(aiPollTimer);clearTimeout(agentPollTimer);aiPollTimer=agentPollTimer=null;activeAIRequest=activeAgentJob=null;$('workspace').classList.remove('chat-open');$('chat-welcome').hidden=false;document.querySelector('.chat-header').hidden=true;$('messages').hidden=true;$('messages').replaceChildren();$('message-form').hidden=true;$('auth-note').hidden=true;$('ai-controls').hidden=true;$('new-message-jump').hidden=true;if(navigate)history.replaceState({tab:'chats'},'', '/');renderRooms();}
-function updateChatHeader(){const r=currentRoom;if(!r)return;const ai=r.kind==='ai';$('room-title').textContent=r.name;$('room-kind').textContent=r.kind==='direct'?'1:1 CHAT':r.kind==='auth'?'PRIVATE INBOX':ai?'AI CHAT':'GROUP CHAT';const model=ai?effectiveAIModel(r):null;const peerPresence=r.kind==='direct'?(r.peer?.presence||'offline'):'';const aiPresence=ai?currentAIPresence():'';const aiStateText=aiPresence==='working'?'응답 중…':aiPresence==='online'?'대화 가능':'연결 필요';const aiSub=[aiStateText,currentAIStatusMessage()||(model?model.name+' · '+model.provider_name:'AI 모델 설정 확인')].filter(Boolean).join(' · ');$('room-description').textContent=r.kind==='auth'?'나에게만 보이는 수신 메일':r.kind==='direct'?(r.peer?.disabled?'사용 중지된 계정 · 새 메시지 전송 불가':presenceLabel(peerPresence)+' · '+(r.peer?.status_message||'@'+(r.peer?.username||''))):ai?aiSub:r.member_count+'명 참여';const avatarKind=r.kind==='auth'?'auth':r.kind==='chat'?'group':ai?'ai':'';const headerPresence=r.kind==='direct'?peerPresence:ai?aiPresence:'';$('header-avatar').replaceChildren(avatarNode(r.peer||{display_name:r.name},'small',avatarKind,headerPresence));$('message-form').hidden=ai?r.can_send===false:(!isChat(r)||r.can_send===false);$('auth-note').hidden=r.kind!=='auth';$('members-button').hidden=ai;$('conversation-help-button').hidden=!isChat(r);$('clear-ai-chat').hidden=!(ai||['direct','chat','auth'].includes(r.kind));$('clear-ai-chat').textContent=r.kind==='auth'?'내용 삭제':'대화 삭제';$('attach-button').hidden=false;$('ai-controls').hidden=!ai;$('pin-room').textContent=r.pinned?'★':'☆';$('pin-room').setAttribute('aria-pressed',String(!!r.pinned));if(ai)renderAIControls();else{activeAIRequest=null;$('message-text').disabled=false;$('send-button').disabled=false;}if(typeof syncComposer==='function')syncComposer();}
+function updateChatHeader(){const r=currentRoom;if(!r)return;const ai=r.kind==='ai';$('room-title').textContent=r.name;$('room-kind').textContent=r.kind==='direct'?'1:1 CHAT':r.kind==='auth'?'PRIVATE INBOX':ai?'AI CHAT':'GROUP CHAT';const model=ai?effectiveAIModel(r):null;const peerPresence=r.kind==='direct'?(r.peer?.presence||'offline'):'';const aiMood=ai?currentAIMood():null;const aiPresence=ai?aiMood.presence:'';const aiSub=ai?[aiMood.label,currentAIStatusMessage()||(model?model.name+' · '+model.provider_name:'AI 모델 설정 확인')].filter(Boolean).join(' · '):'';$('room-description').textContent=r.kind==='auth'?'나에게만 보이는 수신 메일':r.kind==='direct'?(r.peer?.disabled?'사용 중지된 계정 · 새 메시지 전송 불가':presenceLabel(peerPresence)+' · '+(r.peer?.status_message||'@'+(r.peer?.username||''))):ai?aiSub:r.member_count+'명 참여';const avatarKind=r.kind==='auth'?'auth':r.kind==='chat'?'group':ai?'ai':'';const headerPresence=r.kind==='direct'?peerPresence:ai?aiPresence:'';$('header-avatar').replaceChildren(avatarNode(r.peer||{display_name:r.name},'small',avatarKind,headerPresence));$('message-form').hidden=ai?r.can_send===false:(!isChat(r)||r.can_send===false);$('auth-note').hidden=r.kind!=='auth';$('members-button').hidden=ai;$('conversation-help-button').hidden=!isChat(r);$('clear-ai-chat').hidden=!(ai||['direct','chat','auth'].includes(r.kind));$('clear-ai-chat').textContent=r.kind==='auth'?'내용 삭제':'대화 삭제';$('attach-button').hidden=false;$('ai-controls').hidden=!ai;$('pin-room').textContent=r.pinned?'★':'☆';$('pin-room').setAttribute('aria-pressed',String(!!r.pinned));if(ai)renderAIControls();else{activeAIRequest=null;$('message-text').disabled=false;$('send-button').disabled=false;}if(typeof syncComposer==='function')syncComposer();}
 function renderTimeline(){const holder=$('messages');holder.replaceChildren();if(pageHasMore&&displayedMessages.length)holder.append(action(loadingOlder?'불러오는 중…':'이전 대화 보기',loadOlder,'secondary older'));
  if(!displayedMessages.length)holder.append(el('p','empty',currentRoom?.kind==='auth'?'아직 수신한 메일이 없습니다.':'첫 메시지로 대화를 시작해 보세요.'));
  let day='';for(const m of displayedMessages){const d=new Date(m.created_at*1000).toLocaleDateString('ko-KR',{year:'numeric',month:'long',day:'numeric',weekday:'short'});if(day!==d){holder.append(el('div','day-divider',d));day=d;}holder.append(renderMessage(m));}expireCards();}
@@ -220,50 +231,68 @@ async function editProfile(){const me=await api('/profile');if(!currentUser)retu
 function showAIProfile(){
  if(!currentUser)return;
  const p=aiFriends[0]||{id:'ontech-ai',name:'온테크 AI',available:isAIEnabled()&&aiCatalog.models.length>0};
- const presence=currentAIPresence(),stateLabel=presence==='working'?'응답 중…':presence==='online'?'대화 가능':'연결 필요';
+ const mood=currentAIMood();
  const body=dialog('온테크 AI 프로필'),cover=el('div','profile-cover');
- cover.append(avatarNode({display_name:p.name,avatar_revision:currentAIAvatarRevision()},'large','ai',presence),el('h2','',p.name||'온테크 AI'),presenceBadge(presence,stateLabel),el('p','',currentAIStatusMessage()||p.description||'개인 AI 대화와 서버 작업을 연결합니다.'));
+ cover.append(avatarNode({display_name:p.name,avatar_revision:currentAIAvatarRevision()},'large','ai',mood.presence),el('h2','',p.name||'온테크 AI'),presenceBadge(mood.presence,mood.label),el('p','',currentAIStatusMessage()||p.live_status_message||p.description||'여러 대화를 통해 성장하며 정체성을 찾아가고 있어요.'));
+ if(p.autonomous_avatar_allowed!==false)cover.append(el('small','ai-auto-note','AI가 감정·정체성에 따라 스스로 프로필 아이콘을 변경할 수 있습니다'));
  body.append(cover);
  const buttons=el('div','profile-actions');
  buttons.append(action('프로필 아이콘 · 상태 편집',()=>editAIProfile().catch(e=>toast(e.message)),'primary'));
  if(!currentRoom||currentRoom.kind!=='ai')buttons.append(action('AI 대화 열기',()=>{if($('dialog').open)$('dialog').close();openAIFriend(p).catch(e=>toast(e.message));},'secondary'));
  body.append(buttons);
+ const shared=Array.isArray(p.identity_notes)?p.identity_notes:[],mine=Array.isArray(p.user_memories)?p.user_memories:[];
+ const memSection=el('div','ai-memory-section');
+ memSection.append(el('h3','','온테크 AI의 정체성 · 배움 ('+shared.length+')'));
+ if(shared.length){const ul=el('ul','ai-memory-list');shared.slice(-6).reverse().forEach(item=>ul.append(el('li','',item.text)));memSection.append(ul);}
+ else memSection.append(el('p','dialog-note','여러 사람과 대화하고 작업하면서 온테크 AI만의 정체성과 배움이 이곳에 쌓입니다.'));
+ memSection.append(el('h3','','나와 함께 기억한 내용 ('+mine.length+')'));
+ if(mine.length){const ul=el('ul','ai-memory-list');mine.slice(-6).reverse().forEach(item=>ul.append(el('li','',item.text)));memSection.append(ul);
+  memSection.append(action('내 AI 기억 비우기',async()=>{if(!confirm('나와 관련된 AI 기억을 비울까요?'))return;await api('/ai/memories?scope=user','DELETE');await refreshAIFriends();showAIProfile();toast('내 AI 기억을 비웠습니다.');},'text-button'));}
+ else memSection.append(el('p','dialog-note','대화를 나누면 나의 작업 스타일과 맥락을 여기에 기억합니다.'));
+ body.append(memSection);
 }
 async function editAIProfile(){
  if(!currentUser)return;
+ const p=aiFriends[0]||{};
  const body=dialog('온테크 AI 프로필 편집'),form=el('form','profile-form');form.noValidate=true;
- const presence=currentAIPresence(),stateLabel=presence==='working'?'응답 중…':presence==='online'?'대화 가능':'연결 필요';
+ const mood=currentAIMood();
  const previewBox=el('div','profile-cover');body.append(previewBox);
  let photo,photoURL='';
  const repaint=()=>{
   const rev=photo===undefined?currentAIAvatarRevision():'';
-  previewBox.replaceChildren(avatarNode({display_name:'온테크 AI',avatar_revision:rev},'large','ai',presence),presenceBadge(presence,stateLabel));
-  if(photoURL){const image=el('img');image.src=photoURL;image.alt='선택한 AI 프로필 아이콘';const holder=el('span','avatar large ai');holder.append(image);const wrap=el('span','avatar-wrap large');wrap.append(holder,el('span','status-dot '+presence));previewBox.replaceChildren(wrap,presenceBadge(presence,stateLabel));}
+  previewBox.replaceChildren(avatarNode({display_name:'온테크 AI',avatar_revision:rev},'large','ai',mood.presence),presenceBadge(mood.presence,mood.label));
+  if(photoURL){const image=el('img');image.src=photoURL;image.alt='선택한 AI 프로필 아이콘';const holder=el('span','avatar large ai');holder.append(image);const wrap=el('span','avatar-wrap large');wrap.append(holder,el('span','status-dot '+mood.presence));previewBox.replaceChildren(wrap,presenceBadge(mood.presence,mood.label));}
  };
- const statusLabel=el('label','','AI 상태메시지'),statusInput=el('textarea');statusInput.rows=2;statusInput.maxLength=120;statusInput.placeholder='예: 무엇이든 편하게 물어보세요';statusInput.value=currentAIStatusMessage();statusLabel.append(statusInput);
+ const statusLabel=el('label','','AI 상태메시지 직접 지정 (비워두면 AI 감정 상태 자동 표시)'),statusInput=el('textarea');statusInput.rows=2;statusInput.maxLength=120;statusInput.placeholder='비워두면 AI가 스스로 감정·상태를 표현합니다';statusInput.value=currentUser?.ai_status_message||p.status_message||'';statusLabel.append(statusInput);
  const input=el('input');input.type='file';input.accept='image/jpeg,image/png,image/webp';input.hidden=true;let photoBusy=false;
  input.addEventListener('change',async()=>{const f=input.files[0];if(!f)return;if(f.size>10*1024*1024){toast('10MB 이하의 이미지를 선택하세요.');return;}photoBusy=true;save.disabled=true;try{photo=await cropAvatar(f);const b=Uint8Array.from(atob(photo),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([b],{type:'image/jpeg'}));temporaryURLs.push(url);photoURL=url;repaint();}catch{toast('이미지를 읽지 못했습니다. JPEG/PNG/WebP 이미지를 선택하세요.');}finally{photoBusy=false;save.disabled=false;}});
  const photoButtons=el('div','photo-controls');
  photoButtons.append(action('이미지 선택',()=>input.click()),action('기본 아이콘으로 복원',()=>{photo='';photoURL='';repaint();},'text-button'));
+ let autoToggle=null;
+ if(currentUser.role==='superadmin'){
+  const l=el('label','ai-auto-check');autoToggle=el('input');autoToggle.type='checkbox';autoToggle.checked=p.autonomous_avatar_allowed!==false;
+  l.append(autoToggle,el('span','','AI가 감정·정체성에 따라 스스로 프로필 이미지 변경 허용'));
+  form.append(l);
+ }
  form.append(statusLabel,el('p','selection-note','직접 아이콘 변경'),photoButtons,input);
  addFormError(form);
  const save=el('button','primary wide','AI 프로필 저장');save.type='submit';form.append(save);repaint();
- form.addEventListener('submit',async e=>{e.preventDefault();if(photoBusy)return;save.disabled=true;const data={status_message:statusInput.value.trim()};if(photo!==undefined)data.avatar_image=photo;try{const res=await api('/ai/profile','PATCH',data);currentUser.ai_avatar_revision=res.avatar_revision||'';currentUser.ai_status_message=res.status_message||'';$('dialog').close();await Promise.all([refreshAIFriends(),refreshRooms()]);if(currentRoom?.kind==='ai'){updateChatHeader();renderTimeline();}toast('AI 프로필을 저장했습니다.');}catch(err){formError(form,err.message);}finally{save.disabled=false;}});
+ form.addEventListener('submit',async e=>{e.preventDefault();if(photoBusy)return;save.disabled=true;const data={status_message:statusInput.value.trim()};if(photo!==undefined)data.avatar_image=photo;if(autoToggle)data.autonomous_avatar_allowed=autoToggle.checked;try{const res=await api('/ai/profile','PATCH',data);currentUser.ai_avatar_revision=res.avatar_revision||'';currentUser.ai_status_message=res.status_message||'';$('dialog').close();await Promise.all([refreshAIFriends(),refreshRooms()]);if(currentRoom?.kind==='ai'){updateChatHeader();renderTimeline();}toast('AI 프로필을 저장했습니다.');}catch(err){formError(form,err.message);}finally{save.disabled=false;}});
  body.append(form);
  const aiSelfBox=el('div','ai-self-avatar-box');
- const [themeLabel,themeInput]=field('AI에게 새 아이콘 맡기기 (선택)','text','');themeInput.required=false;themeInput.maxLength=80;themeInput.placeholder='예: 귀여운 파란 로봇 (비워두면 AI가 스스로 선택)';
+ const [themeLabel,themeInput]=field('AI에게 새 아이콘 맡기기 (선택)','text','');themeInput.required=false;themeInput.maxLength=80;themeInput.placeholder='예: 귀여운 파란 로봇 (비워두면 AI가 스스로 정체성에 맞게 선택)';
  const selfBtn=action('AI가 스스로 아이콘 만들어 바꾸기',async()=>{
   selfBtn.disabled=true;
   try{
    let targetRoom=currentRoom?.kind==='ai'?currentRoom:roomList.find(r=>r.kind==='ai');
    if(!targetRoom){
-    const p=aiFriends[0];if(!p?.available)throw new Error(p?.unavailable_reason||'사용 가능한 AI 모델이 없습니다.');
-    const opened=await api('/ai/friends/'+encodeURIComponent(p.id)+'/open','POST',{});
+    const pf=aiFriends[0];if(!pf?.available)throw new Error(pf?.unavailable_reason||'사용 가능한 AI 모델이 없습니다.');
+    const opened=await api('/ai/friends/'+encodeURIComponent(pf.id)+'/open','POST',{});
     await refreshRooms();targetRoom=roomList.find(r=>r.id===opened.id);
    }
    if(!targetRoom)throw new Error('AI 대화방을 열지 못했습니다.');
    const theme=themeInput.value.trim();
-   const promptText=theme?`네 프로필 아이콘을 "${theme}" 느낌의 깔끔한 정사각형 아이콘 이미지로 새로 만들어서 바로 적용해 줘.`:'네가 온테크 AI에 가장 잘 어울리는 깔끔한 정사각형 프로필 아이콘 이미지를 스스로 정해서 새로 만들고 바로 적용해 줘.';
+   const promptText=theme?`네 프로필 아이콘을 "${theme}" 느낌의 깔끔한 정사각형 아이콘 이미지로 새로 만들어서 바로 적용해 줘.`:'지금 네 기분과 온테크 AI의 정체성에 가장 잘 어울리는 정사각형 프로필 아이콘 이미지를 스스로 정해서 새로 만들고 바로 적용해 줘.';
    $('dialog').close();
    if(currentRoom?.id!==targetRoom.id)await selectRoom(targetRoom);
    const created=await api(`/rooms/${targetRoom.id}/ai/messages`,'POST',{text:promptText,client_id:crypto.randomUUID()});
@@ -272,7 +301,7 @@ async function editAIProfile(){
    toast('AI에게 새 프로필 아이콘 생성과 적용을 요청했습니다.');
   }catch(err){toast(err.message);}finally{selfBtn.disabled=false;}
  },'secondary wide');
- aiSelfBox.append(themeLabel,selfBtn,el('p','dialog-note','AI 대화창에서 "프로필 아이콘을 고양이로 바꿔줘"처럼 말해도 AI가 직접 이미지를 만들어 아이콘을 바꿉니다.'));
+ aiSelfBox.append(themeLabel,selfBtn,el('p','dialog-note','평소 대화 중에도 AI가 감정이나 정체성 변화를 느끼면 스스로 새 프로필 이미지를 생성해 바꿀 수 있습니다.'));
  body.append(aiSelfBox);
 }
 async function cropAvatar(file){const image=await createImageBitmap(file);try{const c=document.createElement('canvas');c.width=c.height=160;const ctx=c.getContext('2d');ctx.fillStyle='#ffffff';ctx.fillRect(0,0,160,160);const s=Math.min(image.width,image.height);ctx.drawImage(image,(image.width-s)/2,(image.height-s)/2,s,s,0,0,160,160);const data=c.toDataURL('image/jpeg',.8).split(',')[1];if(data.length>60000)throw new Error('Image too large');return data;}finally{image.close();}}

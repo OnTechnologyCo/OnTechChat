@@ -10,12 +10,22 @@ import (
 const defaultAIProfileID = "ontech-ai"
 
 type AIProfile struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	Avatar         string `json:"avatar"`
-	Description    string `json:"description"`
-	Enabled        bool   `json:"enabled"`
-	DefaultModelID string `json:"default_model_id,omitempty"`
+	ID                  string          `json:"id"`
+	Name                string          `json:"name"`
+	Avatar              string          `json:"avatar"`
+	AvatarImage         string          `json:"avatar_image,omitempty"`
+	AvatarRevision      string          `json:"avatar_revision,omitempty"`
+	AvatarUpdatedAt     int64           `json:"avatar_updated_at,omitempty"`
+	Description         string          `json:"description"`
+	Enabled             bool            `json:"enabled"`
+	DefaultModelID      string          `json:"default_model_id,omitempty"`
+	Mood                string          `json:"mood,omitempty"`
+	StatusMessage       string          `json:"status_message,omitempty"`
+	MoodUpdatedAt       int64           `json:"mood_updated_at,omitempty"`
+	LastInteractionAt   int64           `json:"last_interaction_at,omitempty"`
+	RecentInteractions  []int64         `json:"recent_interactions,omitempty"`
+	IdentityNotes       []AIMemoryEntry `json:"identity_notes,omitempty"`
+	AutonomousAvatarOff bool            `json:"autonomous_avatar_off,omitempty"`
 }
 
 func aiDefaultRoomKey(userID, profileID string) string {
@@ -122,20 +132,31 @@ func (a *App) aiFriends(w http.ResponseWriter, r *http.Request, u User) {
 			}
 			roomID := st.AIDefaultRooms[aiDefaultRoomKey(u.ID, profile.ID)]
 			owner := st.Users[u.ID]
-			aiPresence := "offline"
-			if available {
-				aiPresence = "online"
-			}
-			desc := profile.Description
+			mood, moodLabel, liveStatus, aiPresence := resolveEffectiveAIMood(st, profile, available, now())
+			_, effectiveRev := resolveEffectiveAIAvatar(owner, profile)
+			desc := liveStatus
 			if strings.TrimSpace(owner.AIStatusMessage) != "" {
 				desc = owner.AIStatusMessage
 			}
+			if desc == "" {
+				desc = profile.Description
+			}
+			identityNotes := make([]AIMemoryEntry, 0, len(profile.IdentityNotes))
+			identityNotes = append(identityNotes, profile.IdentityNotes...)
+			userMemories := make([]AIMemoryEntry, 0, len(owner.AIMemoryNotes))
+			userMemories = append(userMemories, owner.AIMemoryNotes...)
 			out = append(out, map[string]any{
 				"id": profile.ID, "name": profile.Name, "avatar": profile.Avatar,
-				"avatar_revision": owner.AIAvatarRevision,
-				"status_message":  owner.AIStatusMessage,
-				"presence":        aiPresence,
-				"description":     desc, "enabled": profile.Enabled,
+				"avatar_revision":           effectiveRev,
+				"status_message":            owner.AIStatusMessage,
+				"live_status_message":       liveStatus,
+				"mood":                      mood,
+				"mood_label":                moodLabel,
+				"presence":                  aiPresence,
+				"autonomous_avatar_allowed": !profile.AutonomousAvatarOff,
+				"identity_notes":            identityNotes,
+				"user_memories":             userMemories,
+				"description":               desc, "enabled": profile.Enabled,
 				"available": available, "unavailable_reason": reason,
 				"default_model_id": defaultModel, "default_room_id": roomID,
 			})
@@ -288,11 +309,15 @@ func (a *App) aiAvatar(w http.ResponseWriter, r *http.Request, u User) {
 	var data []byte
 	e := a.store.view(func(st *State) error {
 		v, ok := st.Users[u.ID]
-		if !ok || v.Disabled || v.AIAvatarImage == "" {
+		if !ok || v.Disabled {
+			return notfound()
+		}
+		imgB64, _ := resolveEffectiveAIAvatar(v, st.AIProfiles[defaultAIProfileID])
+		if imgB64 == "" {
 			return notfound()
 		}
 		var err error
-		data, err = base64.StdEncoding.DecodeString(v.AIAvatarImage)
+		data, err = base64.StdEncoding.DecodeString(imgB64)
 		return err
 	})
 	if e != nil {
@@ -307,8 +332,9 @@ func (a *App) aiAvatar(w http.ResponseWriter, r *http.Request, u User) {
 
 func (a *App) updateAIProfile(w http.ResponseWriter, r *http.Request, u User) {
 	var in struct {
-		AvatarImage   *string `json:"avatar_image"`
-		StatusMessage *string `json:"status_message"`
+		AvatarImage             *string `json:"avatar_image"`
+		StatusMessage           *string `json:"status_message"`
+		AutonomousAvatarAllowed *bool   `json:"autonomous_avatar_allowed"`
 	}
 	if e := decode(w, r, &in); e != nil {
 		fail(w, e)
@@ -332,33 +358,58 @@ func (a *App) updateAIProfile(w http.ResponseWriter, r *http.Request, u User) {
 		}
 	}
 	var rev, savedStatus string
+	var autoAllowed, sharedChanged bool
+	ts := now()
 	e := a.store.update(func(st *State) error {
 		v, ok := st.Users[u.ID]
 		if !ok || v.Disabled {
 			return forbidden()
 		}
+		profile := st.AIProfiles[defaultAIProfileID]
 		if in.AvatarImage != nil {
 			v.AIAvatarImage = img
 			v.AIAvatarRevision = ""
+			v.AIAvatarUpdatedAt = ts
 			if img != "" {
 				v.AIAvatarRevision = digest(img)[:16]
+			} else if isSuperadmin(u) && profile.AvatarImage != "" {
+				profile.AvatarImage = ""
+				profile.AvatarRevision = ""
+				profile.AvatarUpdatedAt = ts
+				sharedChanged = true
 			}
 		}
 		if in.StatusMessage != nil {
 			v.AIStatusMessage = statusMsg
 		}
+		if in.AutonomousAvatarAllowed != nil {
+			if !isSuperadmin(u) {
+				return forbidden()
+			}
+			profile.AutonomousAvatarOff = !*in.AutonomousAvatarAllowed
+			sharedChanged = true
+		}
 		st.Users[u.ID] = v
-		rev = v.AIAvatarRevision
+		if sharedChanged {
+			st.AIProfiles[defaultAIProfileID] = profile
+		}
+		_, rev = resolveEffectiveAIAvatar(v, profile)
 		savedStatus = v.AIStatusMessage
+		autoAllowed = !profile.AutonomousAvatarOff
 		return nil
 	})
 	if e != nil {
 		fail(w, e)
 		return
 	}
-	a.hub.publish([]string{u.ID}, "")
+	if sharedChanged {
+		a.directoryChanged()
+	} else {
+		a.hub.publish([]string{u.ID}, "")
+	}
 	respond(w, 200, map[string]any{
-		"avatar_revision": rev,
-		"status_message":  savedStatus,
+		"avatar_revision":           rev,
+		"status_message":            savedStatus,
+		"autonomous_avatar_allowed": autoAllowed,
 	})
 }

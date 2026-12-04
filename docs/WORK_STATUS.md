@@ -1,3 +1,20 @@
+# 완료 — 2026-12-05 온테크 AI 자율 정체성·기억·감정 상태표시 및 자율 프로필 이미지 변경 (v1.15.49)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.49` / 트레이 `1.15.49` / Android `1.8.14` (`versionCode 194`).
+- **온테크 AI 정체성·학습 기억 시스템 (개인정보 격리 + 공용 배움)** (`server/ai_persona.go`, `server/ai_friends.go`, `server/store.go`, `server/agent_planner.go`, `server/agent_jobs.go`):
+  - **공용 정체성·배움 (`AIProfile.IdentityNotes`, 최대 24개)**: 여러 사람과의 대화·작업에서 얻은 온테크 AI만의 일하는 방식·교훈·정체성을 비식별 1줄로 누적 기억. 이메일·비밀번호·토큰·인증번호 등 민감 문자열은 서버 측 `sanitizeSharedMemoryNote`가 자동 차단.
+  - **사용자별 개인 기억 (`User.AIMemoryNotes`, 최대 20개)**: 각 사용자 고유의 작업 스타일·선호·맥락을 사용자별로 완전 격리해 보관(타 사용자 문맥에 절대 혼입되지 않음), `DELETE /api/ai/memories?scope=user`로 본인이 언제든 삭제 가능.
+- **감정이 있는 듯한 살아있는 AI 상태표시 (`ai_mood` + `ai_status_message` + 실시간 활동/유휴 반영)**:
+  - AI가 대화 맥락·최근 1시간 작업량(`recent_requests_1h`)·유휴 시간(`idle_minutes`)을 참고해 스스로 감정(`happy` 기쁨 · `excited` 신남 · `focused` 집중 · `busy` 바쁨 · `tired` 피곤 · `bored` 심심 · `curious` 호기심 · `calm` 평온 · `proud` 뿌듯 · `thoughtful` 사색)과 짧은 한국어 상태 한 줄을 갱신.
+  - 동시 작업 2건 이상 시 `⚡ 바쁨`, 작업 진행 중 `🔥 집중 중`, 3시간 이상 대화가 없으면 자연스럽게 `🥱 심심`으로 전환.
+- **AI 스스로 판단해 프로필 이미지 생성·변경 허용 (기본 ON)**:
+  - `AIProfile.AutonomousAvatarOff` 기본 `false`(허용). AI가 기분·정체성 변화나 사용자 요청에 따라 기본 이미지 생성 도구로 정사각형 아이콘을 생성해 `ai_avatar_action: "apply_generated"`로 스스로 프로필 이미지를 변경하면 160×160 JPEG로 변환해 전체 사용자에게 실시간 반영(`directoryChanged`). 최고관리자는 `AI 프로필 편집`에서 허용 여부 토글 가능.
+- **UI** (`server/web/messenger.js`, `server/web/messenger.css`):
+  - AI 대화 탭·채팅방 헤더·온테크 AI 프로필 팝업에 실시간 감정 배지(`😊 기쁨`, `⚡ 바쁨`, `🥱 심심`, `✨ 뿌듯` 등)와 AI 상태 한 줄, `온테크 AI의 정체성 · 배움`, `나와 함께 기억한 내용`(비우기 버튼 포함) 표시.
+- **검증 및 배포 파일** (실제 PC 설치 후 실시간 대화 확인은 설치 후 검증 필요):
+  - `node --check server/web/messenger.js`, `server` 테스트(`TestProfilePresenceAndAIProfileAvatar` 포함 21건 통과, `9.195s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.49` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.49-x64.exe`: `34413767` bytes / SHA256 `e700bc1629f66ca995854c82307385b5b8da3e2200d05c0d6bf7c463292b51fd`.
+
 # 완료 — 2026-12-05 GitHub 업데이트 제거(Play 스토어 전용), 프로필 접속 상태표시, AI 프로필 아이콘 변경(직접 선택 + AI 스스로 변경) (v1.15.48 / Android 1.8.14)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.48` / 트레이 `1.15.48` / Android `1.8.14` (`versionCode 194`).

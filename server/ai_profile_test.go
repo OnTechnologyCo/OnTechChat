@@ -160,4 +160,59 @@ func TestProfilePresenceAndAIProfileAvatar(t *testing.T) {
 	if !foundAction {
 		t.Fatalf("codexAgentSchema missing ai_avatar_action in required: %v", reqFields)
 	}
+
+	// 5. Living AI identity, mood, memory isolation, secret filtering, idle boredom, and autonomous avatar toggle
+	_ = a.store.update(func(st *State) error {
+		turn := AgentPlannerTurn{
+			Final:           "작업을 깔끔히 마쳤습니다!",
+			AIMood:          "proud",
+			AIStatusMessage: "방금 어려운 작업을 해내서 뿌듯해요!",
+			AIMemoryNote:    "실패 원인을 로그로 먼저 확인하면 해결이 빠르다.",
+			AIUserMemory:    "간결한 한국어 요약을 선호함",
+			AIAvatarAction:  "apply_generated",
+		}
+		sharedChanged, userChanged := applyAIPersonaUpdate(st, bobID, turn, media, "")
+		if !sharedChanged || !userChanged {
+			t.Fatalf("expected sharedChanged and userChanged, got %v %v", sharedChanged, userChanged)
+		}
+		// Sensitive email/password notes must be filtered out of shared identity notes
+		badTurn := AgentPlannerTurn{
+			AIMemoryNote: "secret@example.com 비밀번호는 1234",
+			AIUserMemory: "내 비밀번호 1234",
+		}
+		applyAIPersonaUpdate(st, bobID, badTurn, nil, "")
+		p := st.AIProfiles[defaultAIProfileID]
+		if p.Mood != "proud" || p.StatusMessage != "방금 어려운 작업을 해내서 뿌듯해요!" || p.AvatarRevision == "" {
+			t.Fatalf("unexpected persona state: %+v", p)
+		}
+		if len(p.IdentityNotes) != 1 || p.IdentityNotes[0].Text != "실패 원인을 로그로 먼저 확인하면 해결이 빠르다." {
+			t.Fatalf("unexpected identity notes (secret filter failed?): %+v", p.IdentityNotes)
+		}
+		if len(st.Users[bobID].AIMemoryNotes) != 1 {
+			t.Fatalf("unexpected bob user memories: %+v", st.Users[bobID].AIMemoryNotes)
+		}
+		// Alice sees shared identity notes but NOT Bob's personal user memories
+		aliceSnap := buildAgentPersonaSnapshot(st, aliceID)
+		if len(aliceSnap.IdentityNotes) != 1 || len(aliceSnap.UserMemories) != 0 {
+			t.Fatalf("cross-user memory leak detected: %+v", aliceSnap)
+		}
+		// After 4 hours idle, effective mood naturally drifts to bored
+		mood, _, _, dot := resolveEffectiveAIMood(st, p, true, p.LastInteractionAt+4*3600)
+		if mood != "bored" || dot != "away" {
+			t.Fatalf("expected bored/away after 4h idle, got %s/%s", mood, dot)
+		}
+		return nil
+	})
+
+	// Bob can clear his own memories; non-superadmin cannot clear shared memories
+	status, b, _ = request(t, s, bt, "DELETE", "/api/ai/memories?scope=shared", nil)
+	expectStatus(t, status, 403, b)
+	status, b, _ = request(t, s, bt, "DELETE", "/api/ai/memories?scope=user", nil)
+	expectStatus(t, status, 200, b)
+	// Superadmin can toggle autonomous_avatar_allowed
+	status, b, _ = request(t, s, at, "PATCH", "/api/ai/profile", map[string]any{"autonomous_avatar_allowed": false})
+	expectStatus(t, status, 200, b)
+	if decodeMap(t, b)["autonomous_avatar_allowed"] != false {
+		t.Fatalf("expected autonomous_avatar_allowed=false, got %s", b)
+	}
 }
