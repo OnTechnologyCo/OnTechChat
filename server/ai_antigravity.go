@@ -18,13 +18,26 @@ func isAutomaticAgentProvider(providerType string) bool {
 	}
 }
 
+func antigravityModelHasEffortSuffix(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	for _, suffix := range []string{"-low", "-medium", "-high", "-xhigh", "-max"} {
+		if strings.HasSuffix(m, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 func buildAntigravityCLIArgs(model, effort, schemaPath string) []string {
 	args := []string{
 		"--disable-slash-commands", "--sandbox",
 		"--input-format", "stream-json", "--output-format", "stream-json",
-		"--model", model,
 	}
-	if effort != "" && effort != aiProviderDefaultEffort {
+	trimmedModel := strings.TrimSpace(model)
+	if trimmedModel != "" && !strings.EqualFold(trimmedModel, "default") {
+		args = append(args, "--model", trimmedModel)
+	}
+	if effort != "" && effort != aiProviderDefaultEffort && !antigravityModelHasEffortSuffix(trimmedModel) {
 		args = append(args, "--effort", effort)
 	}
 	if strings.TrimSpace(schemaPath) != "" {
@@ -56,14 +69,14 @@ func antigravityFailure(ctx context.Context, diagnostic []byte) error {
 		return ctx.Err()
 	}
 	text := strings.ToLower(string(diagnostic))
-	code, message := "AI_CLI_FAILED", "Antigravity CLI 호출에 실패했습니다. 서버 실행 계정에서 agy 로그인과 모델 설정을 확인하세요."
+	code, message := "AI_CLI_FAILED", "Antigravity CLI 호출에 실패했습니다. 서버 실행 계정(트레이 → AI 서비스 계정 설정)에서 agy 로그인과 모델 설정을 확인하세요."
 	switch {
-	case strings.Contains(text, "401"), strings.Contains(text, "unauthorized"), strings.Contains(text, "not logged"), strings.Contains(text, "login"), strings.Contains(text, "authentication"), strings.Contains(text, "unauthenticated"):
-		code, message = "AI_CLI_AUTH_REQUIRED", "Antigravity CLI 로그인이 필요합니다. 서버 실행 계정에서 agy 로그인을 완료한 뒤 다시 시도하세요."
+	case strings.Contains(text, "401"), strings.Contains(text, "unauthorized"), strings.Contains(text, "not logged"), strings.Contains(text, "login"), strings.Contains(text, "authentication"), strings.Contains(text, "unauthenticated"), strings.Contains(text, "sign in"), strings.Contains(text, "credentials"):
+		code, message = "AI_CLI_AUTH_REQUIRED", "Antigravity CLI 로그인이 필요합니다. 서버 서비스 실행 계정(트레이 → AI 서비스 계정 설정)에서 agy 로그인을 완료한 뒤 다시 시도하세요."
 	case strings.Contains(text, "flag provided but not defined"), strings.Contains(text, "unknown flag"), strings.Contains(text, "unknown option"):
 		code, message = "AI_CLI_VERSION_UNSUPPORTED", "설치 PC의 Antigravity CLI 버전이 실행 옵션을 지원하지 않습니다. agy를 업데이트한 뒤 다시 확인하세요."
-	case strings.Contains(text, "model"), strings.Contains(text, "effort"):
-		code, message = "AI_CLI_MODEL_REJECTED", "Antigravity CLI가 선택한 모델 또는 추론 강도를 거부했습니다. 모델 이름과 계정 권한을 확인하세요."
+	case strings.Contains(text, "conflicts with --effort"), strings.Contains(text, "invalid model"), strings.Contains(text, "unknown model"), strings.Contains(text, "model not found"), strings.Contains(text, "model"), strings.Contains(text, "effort"):
+		code, message = "AI_CLI_MODEL_REJECTED", "Antigravity CLI가 선택한 모델 또는 추론 강도를 거부했습니다. 모델을 default로 두거나 agy models에 표시된 이름을 사용하세요."
 	}
 	return AIExecutionError{Code: code, Public: message}
 }
@@ -184,7 +197,7 @@ func (x *defaultAIExecutor) executeAntigravity(ctx context.Context, p AIProvider
 		return AIExecutionResult{}, err
 	}
 	sent := ""
-	if effort != "" && effort != aiProviderDefaultEffort {
+	if effort != "" && effort != aiProviderDefaultEffort && !antigravityModelHasEffortSuffix(m.Model) {
 		sent = effort
 	}
 	return AIExecutionResult{Content: text, ObservedModel: observed, SentEffort: sent}, nil

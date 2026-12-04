@@ -85,14 +85,15 @@ async function showSettings(initialTab = 'general') {
  const unique=v=>[...new Set((v||[]).filter(Boolean))];
  const rowInput=(parent,label,type,value)=>{const l=el('label','settings-field',label),x=el('input');x.type=type;x.value=value??'';l.append(x);parent.append(l);return x;};
  const providerMeta={
-  antigravity_cli:{id:'antigravity-cli',title:'Antigravity',hint:'로컬 agy 로그인',exe:'agy',defaultModel:'gemini-4-neon-high',defaultName:'Antigravity',defaultEffort:'provider_default',efforts:['low','medium','high','xhigh','max']},
+  antigravity_cli:{id:'antigravity-cli',title:'Antigravity',hint:'서버 실행 계정의 agy 로그인',exe:'agy',defaultModel:'default',defaultName:'Antigravity',defaultEffort:'provider_default',efforts:['low','medium','high','xhigh','max']},
   codex_cli:{id:'codex-cli',title:'Codex',hint:'서버 Codex 로그인',exe:'codex',defaultModel:'gpt-6-astra',defaultName:'Codex',defaultEffort:'medium',efforts:['low','medium','high','xhigh','max','ultra']},
-  claude_cli:{id:'claude-cli',title:'Claude Code',hint:'로컬 Claude 로그인',exe:'claude',defaultModel:'sonnet',defaultName:'Claude Code',defaultEffort:'high',efforts:['low','medium','high','xhigh','max']},
+  claude_cli:{id:'claude-cli',title:'Claude Code',hint:'서버 실행 계정의 Claude 로그인',exe:'claude',defaultModel:'sonnet',defaultName:'Claude Code',defaultEffort:'high',efforts:['low','medium','high','xhigh','max']},
   openai_compatible:{id:'openai',title:'OpenAI API',hint:'API 키 연결',exe:'',base:'https://api.openai.com/v1',defaultModel:'gpt-4.1',defaultName:'OpenAI API',defaultEffort:'provider_default',efforts:['low','medium','high']}
  };
  const providerTitle=t=>providerMeta[t]?.title||t;
  const defaultCLIExecutable=t=>providerMeta[t]?.exe||'';
- const antigravityModels=['gemini-4-neon-high','gemini-4-neon-medium','gemini-4-neon-low','gemini-4-carbon-medium','gemini-4-hydrogen-high','gemini-4-hydrogen-medium','gemini-4-hydrogen-low','claude-opus-5-5-high','claude-sonnet-5-5-high'];
+ const antigravityModels=['default','gemini-4-neon-high','gemini-4-neon-medium','gemini-4-neon-low','gemini-4-carbon-medium','gemini-4-hydrogen-high','gemini-4-hydrogen-medium','gemini-4-hydrogen-low','claude-opus-5-5-high','claude-sonnet-5-5-high'];
+ const agyModelList=el('datalist');agyModelList.id='agy-model-presets';for(const m of antigravityModels)option(agyModelList,m,m==='default'?'default (agy 기본 모델)':m);aiPanel.append(agyModelList);
  const openAIModels=['gpt-4.1','gpt-4.1-mini','gpt-5','gpt-5-mini','o4-mini'];
  const openAIModelList=el('datalist');openAIModelList.id='openai-model-presets';for(const m of openAIModels)option(openAIModelList,m,m);aiPanel.append(openAIModelList);
  const codexModelEfforts={
@@ -117,7 +118,10 @@ async function showSettings(initialTab = 'general') {
   for(const r of list){if(r.remove)r.remove.hidden=list.length<=1;}
  }
  function modelField(parent,providerRow,value){
-  const presets=providerRow.type==='antigravity_cli'?antigravityModels:providerRow.type==='claude_cli'?['sonnet','opus','fable']:providerRow.type==='codex_cli'?Object.keys(codexModelEfforts):[];
+  if(providerRow.type==='antigravity_cli'){
+   const x=rowInput(parent,'모델','text',value||'default');x.placeholder='default (agy 기본 모델)';x.setAttribute('list',agyModelList.id);return x;
+  }
+  const presets=providerRow.type==='claude_cli'?['sonnet','opus','fable']:providerRow.type==='codex_cli'?Object.keys(codexModelEfforts):[];
   if(!presets.length){
    const x=rowInput(parent,'모델','text',value||'');x.placeholder='gpt-4.1';x.setAttribute('list',openAIModelList.id);return x;
   }
@@ -176,6 +180,7 @@ async function showSettings(initialTab = 'general') {
    providerRow.clear=el('input');providerRow.clear.type='checkbox';const clearLabel=el('label','settings-check');clearLabel.append(providerRow.clear,el('span','',p.has_api_key?'저장된 API 키 삭제':'저장된 API 키 삭제 (현재 키 없음)'));adv.append(clearLabel);
   }else{
    providerRow.executable=rowInput(adv,'CLI 실행 경로 (비우면 자동 탐색)','text',p.executable||'');providerRow.executable.placeholder=defaultCLIExecutable(p.type);
+   if(p.type==='antigravity_cli'||p.type==='claude_cli')adv.append(el('p','subtle','기본 서비스 계정(LocalService)은 개인 폴더의 CLI·로그인에 접근할 수 없습니다. 로그인된 Windows 계정으로 실행하려면 트레이 → AI 서비스 계정 설정을 확인하세요.'));
   }
   body.append(adv);
   aiProvidersBox.append(card);aiProviderRows.push(providerRow);

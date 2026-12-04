@@ -172,9 +172,10 @@ func (a *trayUI) makeMenu() (uintptr, error) {
 		text  string
 		flags uintptr
 	}{
-		{0, a.state.text(), 2}, {idOpen, "채팅 화면 열기 (더블클릭)", 0}, {idSettings, "설정 화면 열기", 0}, {idCopy, "접속 주소 복사", 0},
-		{0, "", 0x800}, {idStatus, "서버 상태 확인", 0}, {idStart, "서버 시작…", 0}, {idRestart, "서버 재시작…", 0}, {idStop, "서버 중지…", 0}, {idLogs, "서버 로그 보기…", 0}, {idFirewall, "방화벽·포트 설정…", 0}, {idCodexLogin, "서버용 Codex 로그인…", 0}, {idAIAccount, "고급: 서비스 실행 계정…", 0},
-		{0, "", 0x800}, {idExit, "트레이 종료 (서버는 계속 실행)", 0},
+		{0, a.state.text() + " · v" + trayVersion, 2}, {idOpen, "채팅 화면 열기 (더블클릭)", 0}, {idSettings, "서버 설정 열기", 0}, {idCopy, "접속 주소 복사", 0},
+		{0, "", 0x800}, {idStart, "서버 시작", 0}, {idRestart, "서버 재시작", 0}, {idStop, "서버 중지", 0}, {idLogs, "서버 로그 보기", 0},
+		{0, "", 0x800}, {idCodexLogin, "서버용 Codex 로그인…", 0}, {idAIAccount, "AI 서비스 계정 설정…", 0}, {idFirewall, "방화벽·포트 설정…", 0},
+		{0, "", 0x800}, {idExit, "트레이 닫기 (서버 유지)", 0},
 	}
 	for _, r := range rows {
 		if a.state.Err == "" && ((r.id == idStart && a.state.State == 4) || ((r.id == idStop || r.id == idRestart) && (!a.state.Exists || a.state.State == 1))) {

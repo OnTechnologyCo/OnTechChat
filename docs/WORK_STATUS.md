@@ -1,3 +1,18 @@
+# 완료 — 2026-12-05 Antigravity CLI 모델·추론 충돌 수정 및 트레이 메뉴 정리 (v1.15.42)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.42` / 트레이 `1.15.42` / Android `1.8.13` (`versionCode 193`).
+- **Antigravity CLI (`agy`) 호환성 수정**:
+  - `server/ai_antigravity.go`: `-low`/`-medium`/`-high`/`-xhigh`/`-max` 접미사가 포함된 모델에 `--effort`를 함께 넘길 때 `agy`가 `conflicts with --effort=...` 오류를 내는 문제를 수정(접미사 모델은 `--effort` 생략).
+  - 모델명이 `default`이면 `--model` 인자를 생략해 각 계정의 기본 `agy` 모델을 자동 사용하도록 지원.
+  - `server/web/settings.js`: Antigravity 기본 모델을 `default`로 설정하고 프리셋 선택·직접 입력(`<datalist>`) 지원, 고급 설정에 서비스 실행 계정(`LocalService` vs 로그인 계정) 안내 추가.
+- **트레이 메뉴 정리** (`tray/main_windows.go`, `tray/model.go`, `installer/service_account_windows.go`):
+  - 트레이 버전을 `1.15.17` → `1.15.42`로 동기화하고 상단 상태 줄에 버전을 함께 표시.
+  - 중복된 `서버 상태 확인` 항목을 정리하고 4개 그룹(열기 / 서버 제어 / AI·방화벽 / 트레이 닫기)으로 구분선 배치.
+  - `고급: 서비스 실행 계정…` → `AI 서비스 계정 설정…`으로 명칭을 명확히 하고 Antigravity(agy)·Claude Code·Codex 안내 반영.
+- **검증 및 배포 파일**:
+  - `server` Antigravity 단위 테스트 5건, `tray` 전체 단위 테스트 통과, `node --check settings.js`, `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.42` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.42-x64.exe`: `34383409` bytes / SHA256 `ccb7e8a935bc6ec142366fc7131e19672d2940de6ae55c537616a0b6b915a298`.
+
 # 완료 — 2026-12-05 INI 가져오기·RemoteControl 제거 및 AI 대화방 입력창 수정 (v1.15.41)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.41` / Android `1.8.13` (`versionCode 193`).

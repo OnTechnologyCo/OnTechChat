@@ -74,14 +74,22 @@ func TestAntigravityStreamExecutionAndObservedModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("execute antigravity failed: %v", err)
 	}
-	if result.Content != "안녕하세요, 정상 응답입니다." || result.ObservedModel != "gemini-4-hydrogen-low" || result.SentEffort != "high" {
+	if result.Content != "안녕하세요, 정상 응답입니다." || result.ObservedModel != "gemini-4-hydrogen-low" || result.SentEffort != "" {
 		t.Fatalf("unexpected result: %+v", result)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, flag := range []string{"--disable-slash-commands", "--sandbox", "--input-format stream-json", "--output-format stream-json", "--model gemini-4-hydrogen-low", "--effort high"} {
+	for _, flag := range []string{"--disable-slash-commands", "--sandbox", "--input-format stream-json", "--output-format stream-json", "--model gemini-4-hydrogen-low"} {
 		if !strings.Contains(joined, flag) {
 			t.Fatalf("missing flag %q in %q", flag, joined)
 		}
+	}
+	if strings.Contains(joined, "--effort") {
+		t.Fatalf("effort-suffixed model must not receive conflicting --effort flag: %q", joined)
+	}
+	// default model omits --model and forwards explicit --effort cleanly
+	defaultArgs := strings.Join(buildAntigravityCLIArgs("default", "medium", ""), " ")
+	if strings.Contains(defaultArgs, "--model") || !strings.Contains(defaultArgs, "--effort medium") {
+		t.Fatalf("unexpected default args: %q", defaultArgs)
 	}
 	var sent struct {
 		Event   string        `json:"event"`
