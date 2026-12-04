@@ -23,7 +23,7 @@ func TestSettingsSaveRequiresSessionNotPassword(t *testing.T) {
 	code, b, _ := request(t, s, admin, "POST", "/api/settings", map[string]any{"revision": state["revision"], "settings": c})
 	expectStatus(t, code, 200, b)
 	state, c = getSettingMap(t, s, admin)
-	for _, path := range []string{"/api/settings", "/api/settings/discover-mail", "/api/settings/import-ini", "/api/settings/test-mail"} {
+	for _, path := range []string{"/api/settings", "/api/settings/discover-mail", "/api/settings/test-mail"} {
 		code, b, _ = request(t, s, bob, "POST", path, map[string]any{})
 		expectStatus(t, code, 403, b)
 		code, b, _ = request(t, s, "", "POST", path, map[string]any{})

@@ -1,3 +1,17 @@
+# 완료 — 2026-12-05 INI 가져오기·RemoteControl 제거 및 AI 대화방 입력창 수정 (v1.15.41)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.41` / Android `1.8.13` (`versionCode 193`).
+- **INI 가져오기 및 RemoteControl MCP 기능 완전 제거**:
+  - `server/remotecontrol_agent.go`, `server/remotecontrol_config.go`, `server/remotecontrol_mcp.go`, `server/remotecontrol_test.go` 삭제.
+  - `POST /api/settings/import-ini`, `POST /api/settings/test-remotecontrol` 엔드포인트 및 설정 화면의 `INI 가져오기` 탭·`RemoteControl MCP` 항목 제거(`server/web/settings.js`, `server/app.go`, `server/settings.go`, `server/settings_storage.go`, `server/agent_jobs.go`, `server/agent_planner.go`, `server/agent_projects.go`).
+  - 기존 서버의 `config.json`에 `remotecontrol`·`legacy_ini` 필드가 남아 있어도 오류 없이 로드되고 저장/마이그레이션 시 자동 정리되도록 하위 호환 유지(`TestRemovedINIImportAndRemoteControlCompatibility`).
+- **AI 대화방 입력창 사라짐 수정**:
+  - `server/web/messenger.js`: 기존 AI 대화방에 저장된 예전 `ai_model_id`가 서버의 새 기본 모델과 다를 때 입력 폼(`#message-form`)을 숨기던 문제를 수정(`effectiveAIModel` fallback + AI 방에서 입력창 상시 표시).
+  - `server/ai_chat.go`, `server/agent_jobs.go`, `server/ai_friends.go`: 기존 AI 대화방의 모델이 비활성/변경된 경우 서버의 현재 활성 기본 모델(`DefaultModelID`)로 자동 전환·동기화(`resolveAIRuntimeForRoom`, `TestAIRoomStaleModelFallsBackToActiveDefault`).
+- **검증 및 배포 파일**:
+  - `node --check` (`messenger.js`, `settings.js`), `server` 설정·AI·에이전트 테스트 전체 통과, `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.41` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.41-x64.exe`: `34384569` bytes / SHA256 `977d56bb74a68e3ceb46c3780eb330286235856788a3f2569a59740c6524f947`.
+
 # 완료 — 2026-12-05 하단 AI 대화 탭 즉시 활성화 수정 및 GitHub v1.15.40 릴리스
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.40` / Android `1.8.13` (`versionCode 193`).

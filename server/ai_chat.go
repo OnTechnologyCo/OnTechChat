@@ -199,6 +199,18 @@ func (a *App) resolveAIRuntime(modelID, effort string) (AIProviderConfig, AIMode
 	}
 	return p, m, resolved, nil
 }
+func (a *App) resolveAIRuntimeForRoom(modelID, effort string) (AIProviderConfig, AIModelConfig, string, error) {
+	p, m, resolved, err := a.resolveAIRuntime(modelID, effort)
+	if err == nil {
+		return p, m, resolved, nil
+	}
+	if strings.TrimSpace(modelID) != "" && a.cfg.AI.Enabled {
+		if fp, fm, fr, ferr := a.resolveAIRuntime("", ""); ferr == nil {
+			return fp, fm, fr, nil
+		}
+	}
+	return AIProviderConfig{}, AIModelConfig{}, "", err
+}
 func (a *App) createAIRoom(w http.ResponseWriter, r *http.Request, u User) {
 	var in struct {
 		Name    string `json:"name"`
@@ -320,7 +332,7 @@ func (a *App) sendAIMessage(w http.ResponseWriter, r *http.Request, u User, text
 		fail(w, aiAPIError(503, "AI_DISABLED", "AI 대화 기능이 비활성화되어 있습니다."))
 		return
 	}
-	provider, _, _, runtimeErr := a.resolveAIRuntime(room.AIModelID, room.AIEffort)
+	provider, _, _, runtimeErr := a.resolveAIRuntimeForRoom(room.AIModelID, room.AIEffort)
 	if runtimeErr != nil {
 		fail(w, runtimeErr)
 		return
@@ -377,9 +389,13 @@ func (a *App) sendAIMessage(w http.ResponseWriter, r *http.Request, u User, text
 		if !aiMessageCapacityAvailable(st, a.cfg.MaxMessages, 2) {
 			return aiAPIError(503, "AI_MESSAGE_CAPACITY", "AI 질문과 답변을 저장할 공간이 부족합니다. 오래된 메시지를 정리하거나 최대 메시지 수를 늘리세요.")
 		}
-		provider, model, resolved, e := resolveAISelection(a.cfg.AI, v.AIModelID, v.AIEffort)
+		provider, model, resolved, e := a.resolveAIRuntimeForRoom(v.AIModelID, v.AIEffort)
 		if e != nil {
 			return e
+		}
+		if v.AIModelID != model.ID || v.AIEffort != resolved {
+			v.AIModelID, v.AIEffort = model.ID, resolved
+			st.Rooms[roomID] = v
 		}
 		msg, e = addMessage(st, Message{
 			RoomID: roomID, UserID: u.ID, Username: u.Username,
@@ -550,9 +566,13 @@ func (a *App) retryAIRequest(w http.ResponseWriter, r *http.Request, u User) {
 		if !aiMessageCapacityAvailable(st, a.cfg.MaxMessages, 1) {
 			return aiAPIError(503, "AI_MESSAGE_CAPACITY", "AI 답변을 저장할 공간이 부족합니다. 오래된 메시지를 정리하거나 최대 메시지 수를 늘리세요.")
 		}
-		provider, model, resolved, e := resolveAISelection(a.cfg.AI, v.AIModelID, v.AIEffort)
+		provider, model, resolved, e := a.resolveAIRuntimeForRoom(v.AIModelID, v.AIEffort)
 		if e != nil {
 			return e
+		}
+		if v.AIModelID != model.ID || v.AIEffort != resolved {
+			v.AIModelID, v.AIEffort = model.ID, resolved
+			st.Rooms[roomID] = v
 		}
 		out = AIRequest{
 			ID: randomID(), OwnerID: u.ID, RoomID: roomID, ClientID: in.ClientID,

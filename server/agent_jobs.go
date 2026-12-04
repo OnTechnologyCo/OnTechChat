@@ -448,8 +448,7 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 		turn, planErr := m.app.agentPlanner.Next(ctx, provider, model, q.Effort, AgentPlannerInput{
 			Request: q.RequestText, ProjectName: project.Name, Policy: policy,
 			Conversation: conversation, Files: files, Programs: programs,
-			RemoteControl: m.remoteControlAvailable(q.OwnerID),
-			Results:       results, Turn: turnNo, WorkDir: root,
+			Results: results, Turn: turnNo, WorkDir: root,
 		})
 		if planErr != nil {
 			m.finishError(q, planErr)
@@ -590,9 +589,6 @@ func (m *agentJobManager) saveToolResult(jobID string, call AgentToolCall, resul
 }
 
 func validateAgentToolCall(call AgentToolCall) error {
-	if strings.HasPrefix(call.Name, "remotecontrol.") {
-		return validateRemoteControlCall(call)
-	}
 	switch call.Name {
 	case "workspace.list":
 		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" {
@@ -636,9 +632,6 @@ func (m *agentJobManager) executeTool(ctx context.Context, q AgentJob, project A
 	}
 	if err := validateAgentToolCall(call); err != nil {
 		return failResult(publicAgentError(err))
-	}
-	if strings.HasPrefix(call.Name, "remotecontrol.") {
-		return m.executeRemoteControl(ctx, q, call)
 	}
 	root, err := m.app.projectRoot(project)
 	if err != nil {
@@ -1016,7 +1009,7 @@ func (a *App) enqueueAutomaticAgentJob(room Room, u User, text, clientID string)
 	if err != nil {
 		return message, q, false, err
 	}
-	provider, model, resolved, err := a.resolveAIRuntime(room.AIModelID, room.AIEffort)
+	provider, model, resolved, err := a.resolveAIRuntimeForRoom(room.AIModelID, room.AIEffort)
 	if err != nil {
 		return message, q, false, err
 	}

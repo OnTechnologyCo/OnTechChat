@@ -41,9 +41,8 @@ type EditableSettings struct {
 	MaxMessages          int                    `json:"max_messages"`
 	Mail                 MailSettings           `json:"mail"`
 	FCM                  FCMSettings            `json:"fcm"`
-	AI                   *AISettings            `json:"ai,omitempty"`
-	Agent                *AgentSettings         `json:"agent,omitempty"`
-	RemoteControl        *RemoteControlSettings `json:"remotecontrol,omitempty"`
+	AI                   *AISettings    `json:"ai,omitempty"`
+	Agent                *AgentSettings `json:"agent,omitempty"`
 }
 type settingsRequest struct {
 	Revision      string           `json:"revision"`
@@ -55,9 +54,8 @@ type settingsRequest struct {
 func settingsEditable(c Config) EditableSettings {
 	return EditableSettings{PublicURL: c.PublicURL, MaxFileBytes: c.MaxFileBytes, StorageQuotaBytes: c.StorageQuotaBytes, SessionHours: c.SessionHours, AuthRetentionMinutes: c.AuthRetentionMinutes, MaxMessages: c.MaxMessages,
 		Mail:          MailSettings{SubjectFilter: mailSubjectFilter(c.Mail), RecipientUsernames: mailRecipients(c.Mail), Enabled: c.Mail.Enabled, Username: c.Mail.Username, Account: c.Mail.Account, Host: c.Mail.Host, Folder: c.Mail.Folder, OwnerUsername: c.Mail.OwnerUsername, PollSeconds: c.Mail.PollSeconds, MaxAgeMinutes: c.Mail.MaxAgeMinutes, RequireDMARC: c.Mail.RequireDMARC, TrustedAuthservIDs: c.Mail.TrustedAuthservIDs, Rules: c.Mail.Rules},
-		FCM:           FCMSettings{Enabled: c.FCM.Enabled, ProjectID: c.FCM.ProjectID},
-		RemoteControl: remoteControlSettings(c.RemoteControl),
-		AI:            func() *AISettings { v := aiSettingsView(c.AI); return &v }()}
+		FCM:  FCMSettings{Enabled: c.FCM.Enabled, ProjectID: c.FCM.ProjectID},
+		AI:   func() *AISettings { v := aiSettingsView(c.AI); return &v }()}
 }
 
 // 설정 저장은 현재 관리자 세션으로 승인합니다. 관리자 비밀번호를 재전송하지 않습니다.
@@ -178,13 +176,7 @@ func (a *App) candidateSettings(c Config, in EditableSettings) (Config, error) {
 		}
 		c.FCM.ServiceAccountEncrypted = v
 	}
-	if in.RemoteControl != nil {
-		var e error
-		c.RemoteControl, e = a.candidateRemoteControl(c.RemoteControl, *in.RemoteControl)
-		if e != nil {
-			return c, e
-		}
-	}
+	c.LegacyRemoteControl = nil
 	if in.AI != nil {
 		var e error
 		c.AI, e = a.candidateAISettings(c.AI, *in.AI)
@@ -318,71 +310,6 @@ func (a *App) saveSettings(w http.ResponseWriter, r *http.Request, u User) {
 		default:
 		}
 	}
-}
-func (a *App) importINISettings(w http.ResponseWriter, r *http.Request, u User) {
-	if !isSuperadmin(u) {
-		fail(w, forbidden())
-		return
-	}
-	var in struct {
-		Revision      string `json:"revision"`
-		AdminPassword string `json:"admin_password"`
-		Text          string `json:"ini_text"`
-	}
-	if e := decode(w, r, &in); e != nil {
-		fail(w, e)
-		return
-	}
-	if e := a.requireSettingsAdmin(r, u); e != nil {
-		fail(w, e)
-		return
-	}
-	values, e := parseLegacyINI(in.Text)
-	if e != nil {
-		fail(w, e)
-		return
-	}
-	a.settingsMu.Lock()
-	defer a.settingsMu.Unlock()
-	if a.applying {
-		fail(w, apiError{409, "설정 적용 중입니다."})
-		return
-	}
-	c, revision, e := a.readSavedSettings()
-	if e != nil {
-		fail(w, e)
-		return
-	}
-	if revision != in.Revision {
-		fail(w, apiError{409, "설정을 다시 읽은 후 가져오세요."})
-		return
-	}
-	edit := settingsEditable(c)
-	edit.Mail.Enabled = false
-	edit.Mail.Username = values.Username
-	edit.Mail.Password = values.Password
-	if values.Host != "" {
-		edit.Mail.Host = values.Host
-	}
-	if values.Folder != "" {
-		edit.Mail.Folder = values.Folder
-	}
-	if edit.Mail.Host != "imap.naver.com:993" {
-		fail(w, bad("이 서버는 네이버 IMAP(imap.naver.com:993) 설정만 가져올 수 있습니다."))
-		return
-	}
-	c, e = a.candidateSettings(c, edit)
-	if e != nil {
-		fail(w, e)
-		return
-	}
-	c.MigrationNotice = "INI의 MailID·Password·imapServer·Mailfolder를 JSON으로 가져왔습니다. 규칙을 확인하고 메일 수집을 활성화한 뒤 저장 후 적용하세요."
-	revision, e = persistConfiguration(c, revision)
-	if e != nil {
-		fail(w, e)
-		return
-	}
-	respond(w, 200, a.settingsResult(c, revision))
 }
 func (a *App) testMailSettings(w http.ResponseWriter, r *http.Request, u User) {
 	if !isSuperadmin(u) {

@@ -48,7 +48,7 @@ func settingSave(t *testing.T, s *httptest.Server, token, revision string, c Edi
 }
 func TestSettingsAdminAuthorizationAndCSRF(t *testing.T) {
 	_, s, admin, bob := settingsTestApp(t)
-	for _, path := range []string{"/api/settings", "/api/settings/import-ini", "/api/settings/test-mail"} {
+	for _, path := range []string{"/api/settings", "/api/settings/test-mail"} {
 		method := "POST"
 		if path == "/api/settings" {
 			method = "GET"
@@ -154,77 +154,46 @@ func TestSettingsInvalidEnabledMailAndLimits(t *testing.T) {
 		t.Fatal("invalid request changed disk")
 	}
 }
-func TestSettingsINIImportFourFieldsAndNoEcho(t *testing.T) {
+func TestRemovedINIImportAndRemoteControlCompatibility(t *testing.T) {
 	a, s, admin, _ := settingsTestApp(t)
-	state, _ := getSettingMap(t, s, admin)
-	ini := "[COMMON]\r\nMailID=sample@naver.com\r\nPassword=test-only=password!\r\nimapServer=imap.naver.com:993\r\nMailfolder=인증수신\r\n"
-	code, b, _ := request(t, s, admin, "POST", "/api/settings/import-ini", map[string]string{"revision": state["revision"].(string), "admin_password": testPassword, "ini_text": ini})
-	expectStatus(t, code, 200, b)
-	if bytes.Contains(b, []byte("test-only=password!")) {
-		t.Fatal("INI password echoed")
-	}
-	c, e := loadConfig(a.cfg.configPath)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = unlockConfiguration(&c, a.store); e != nil {
-		t.Fatal(e)
-	}
-	if c.Mail.Username != "sample@naver.com" || c.Mail.password != "test-only=password!" || c.Mail.Host != "imap.naver.com:993" || c.Mail.Folder != "인증수신" || c.Mail.Enabled {
-		t.Fatal("incomplete INI import")
-	}
-	raw, _ := os.ReadFile(a.cfg.configPath)
-	for _, term := range []string{"legacy_ini", "username_env", "password_env", "test-only=password!"} {
-		if bytes.Contains(raw, []byte(term)) {
-			t.Fatal("legacy/plain field persisted", term)
+	for _, path := range []string{"/api/settings/import-ini", "/api/settings/test-remotecontrol"} {
+		code, _, _ := request(t, s, admin, "POST", path, map[string]any{})
+		if code != 404 && code != 405 {
+			t.Fatalf("removed endpoint %s returned %d", path, code)
 		}
 	}
-}
-func TestSettingsINIRejectsDuplicatesAndUnsafeValues(t *testing.T) {
-	for _, in := range []string{"[COMMON]\nMailID=x\nPassword=y\nPassword=z", "[OTHER]\nMailID=x\nPassword=y", "[COMMON]\nMailID=x\nPassword=x\x00y", strings.Repeat("a", 65537)} {
-		if _, e := parseLegacyINI(in); e == nil {
-			t.Fatal("invalid INI accepted")
+	// Existing config.json with legacy remotecontrol/legacy_ini keys still decodes and strips them cleanly.
+	raw, err := os.ReadFile(a.cfg.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		t.Fatal(err)
+	}
+	obj["remotecontrol"] = map[string]any{"enabled": true, "host": "127.0.0.1", "port": 5901}
+	mailObj := obj["mail"].(map[string]any)
+	mailObj["legacy_ini"] = "Setting.ini"
+	patched, _ := json.MarshalIndent(obj, "", "  ")
+	if err := os.WriteFile(a.cfg.configPath, patched, 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadConfig(a.cfg.configPath)
+	if err != nil {
+		t.Fatalf("legacy config failed to decode: %v", err)
+	}
+	migrated, err := migrateConfiguration(loaded, a.store)
+	if err != nil {
+		t.Fatalf("legacy config migration failed: %v", err)
+	}
+	if migrated.Mail.LegacyINI != "" || len(migrated.LegacyRemoteControl) != 0 {
+		t.Fatalf("legacy fields not stripped: ini=%q rc=%s", migrated.Mail.LegacyINI, string(migrated.LegacyRemoteControl))
+	}
+	after, _ := os.ReadFile(a.cfg.configPath)
+	for _, term := range []string{"remotecontrol", "legacy_ini"} {
+		if bytes.Contains(after, []byte(term)) {
+			t.Fatalf("legacy field persisted on disk: %s", term)
 		}
-	}
-}
-func TestLegacyConfigAutomaticMigrationOnce(t *testing.T) {
-	base := t.TempDir()
-	c := defaults()
-	c.DataDir = filepath.Join(base, "private")
-	c.configPath = filepath.Join(base, "config.json")
-	c.Mail.LegacyINI = filepath.Join(base, "Setting.ini")
-	c.Mail.UsernameEnv = "SYNTHETIC_ABSENT_USER"
-	c.Mail.PasswordEnv = "SYNTHETIC_ABSENT_PASSWORD"
-	if e := os.WriteFile(c.Mail.LegacyINI, []byte("[COMMON]\nMailID=old@naver.com\nPassword=old-only-test\nimapServer=imap.naver.com:993\nMailfolder=기존폴더"), 0600); e != nil {
-		t.Fatal(e)
-	}
-	b, _ := configBytes(c)
-	os.WriteFile(c.configPath, b, 0600)
-	a, e := newApp(c)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if a.cfg.Mail.Username != "old@naver.com" || a.cfg.Mail.Folder != "기존폴더" || a.cfg.Mail.password != "old-only-test" {
-		t.Fatal("migration failed")
-	}
-	a.Close()
-	if e = os.Remove(c.Mail.LegacyINI); e != nil {
-		t.Fatal(e)
-	}
-	loaded, e := loadConfig(c.configPath)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if loaded.Mail.LegacyINI != "" || loaded.Mail.UsernameEnv != "" || loaded.Mail.PasswordEnv != "" {
-		t.Fatal("runtime still references legacy inputs")
-	}
-	a, e = newApp(loaded)
-	if e != nil {
-		t.Fatal("server still requires deleted INI", e)
-	}
-	defer a.Close()
-	if a.cfg.Mail.password != "old-only-test" {
-		t.Fatal("password did not survive restart")
 	}
 }
 func syntheticServiceKey(t *testing.T) string {

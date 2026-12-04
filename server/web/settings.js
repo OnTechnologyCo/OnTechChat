@@ -215,21 +215,6 @@ async function showSettings(initialTab = 'general') {
  mail.append(action('진단 결과 복사',async()=>{await navigator.clipboard.writeText(discoveryStatus.textContent);toast('진단 결과를 복사했습니다.');},'secondary'));
  mail.append(el('p','subtle','수집 테스트는 화면의 메일 설정으로 1회 실행하며 설정을 저장하지 않습니다. 이미 전달한 메일은 중복 생성하지 않습니다. 연결·폴더 확인만으로는 메시지가 전달되지 않습니다.'));
  const mailStatusTimer=setInterval(async()=>{if(!modal.isConnected)return;try{const state=await api('/settings');if(modal.isConnected){snapshot.pending_apply=state.pending_apply;renderMailStatus(state.mail_status);}}catch{}},10000);
- const rcState=s.remotecontrol||{},rcPanel=details(aiPanel,'RemoteControl MCP · 관리자 전용');
- rcPanel.append(el('p','subtle','서버 PC에 설치된 RemoteControl의 plugins 연결을 사용합니다. 일반 채팅 사용자는 이 도구를 호출할 수 없습니다.'));
- check(rcPanel,'rc-enabled','RemoteControl MCP 사용',rcState.enabled);
- const rcGrid=el('div','settings-grid');rcPanel.append(rcGrid);
- input(rcGrid,'rc-host','대상 PC의 LAN IPv4','text',rcState.host||'','같은 서버 PC라면 127.0.0.1');
- const rcPort=input(rcGrid,'rc-port','MCP 포트','number',rcState.port||5901);rcPort.min='1';rcPort.max='65535';
- input(rcGrid,'rc-user','Remote ID','text',rcState.username||'');
- input(rcGrid,'rc-password','Remote PW · 새 값만','password','',rcState.has_password?'저장된 비밀번호가 있습니다. 빈칸은 유지합니다.':'대상 RemoteControl의 비밀번호를 입력하세요.');
- check(rcPanel,'rc-clear','저장된 Remote PW 삭제',false);
- input(rcPanel,'rc-plugins','서버 PC의 plugins 폴더 · 비우면 자동 탐색','text',rcState.plugins_dir||'','기본: Program Files의 RemoteControl / plugins. 개인 계정 경로는 사용하지 않습니다.');
- rcPanel.append(el('p','settings-warning','대상 RemoteControl에서 LAN MCP와 허용 IP를 설정하세요. 파일·명령·화면 권한은 대상 설정을 따릅니다. 명령 실행은 대상 서비스 권한을 사용하며 사용자 작업공간 밖에 영향을 줄 수 있습니다. 연결은 신뢰하는 LAN에서 사용하세요.'));
- const rcStatus=el('p','settings-session-note','연결 테스트를 실행하지 않았습니다.');
- const collectRemoteControl=()=>({enabled:refs['rc-enabled'].checked,host:refs['rc-host'].value.trim(),port:Number(refs['rc-port'].value),username:refs['rc-user'].value.trim(),password:refs['rc-password'].value,clear_password:refs['rc-clear'].checked,plugins_dir:refs['rc-plugins'].value.trim()});
- const rcTest=action('MCP 연결 확인',async()=>{rcTest.disabled=true;rcStatus.textContent='대상 PC 상태를 조회하는 중…';try{const result=await api('/settings/test-remotecontrol','POST',{revision:snapshot.revision,remotecontrol:collectRemoteControl()});rcStatus.textContent=(result.ok?'연결 성공 · ':'연결 실패 · ')+result.message;}catch(e){rcStatus.textContent=e.message;}finally{rcTest.disabled=false;}},'secondary');
- rcPanel.append(rcStatus,rcTest);
 
  const network = section('network', '외부 접속', '여러 사용자가 LTE·5G에서 접속할 공통 HTTPS 주소를 지정합니다. 사용자마다 별도 계정으로 로그인합니다.');
 
@@ -312,11 +297,6 @@ async function showSettings(initialTab = 'general') {
   catch (e) { keyInput.value = ''; setError(e.message); } finally { keyReading = false; }
  });
  check(fcm, 'fcm-clear', '저장된 Firebase 발송 키 삭제', false, 'FCM 푸시를 끈 상태에서만 삭제합니다.');
- const legacy = section('import', 'INI 가져오기', '기존 Setting.ini를 한 번 가져와 JSON에 저장합니다. 관리자 비밀번호를 다시 입력하지 않습니다.');
- const mappings = el('div', 'settings-mappings'); for (const text of ['MailID → 메일 ID','Password → 암호화 비밀번호','imapServer → 서버','Mailfolder → 폴더']) mappings.append(el('span', '', text)); legacy.append(mappings);
- legacy.append(el('p', 'settings-warning', '가져오면 메일 수집은 꺼집니다. 계정과 폴더를 확인하고 자동 설정 후 켜세요. 원본 INI 파일은 삭제하지 않습니다.'));
- const iniInput = field(legacy, 'ini-file', '기존 Setting.ini 선택'); iniInput.type = 'file'; iniInput.accept = '.ini,.txt';
- const importButton = action('INI 가져와 저장', performImport, 'secondary'); legacy.append(importButton);
  const footer = el('footer', 'settings-footer'); footer.append(el('p', 'settings-session-note', '관리자 세션 인증 중 · 저장 시 비밀번호 재입력 없음'));
  const error = el('p', 'settings-error'); error.id = 'settings-error'; error.setAttribute('role', 'alert');
  const controls = el('div', 'settings-controls'), reload = action('다시 읽기', async () => { if (confirm('미저장 입력을 버리고 다시 읽을까요?')) await showSettings(activeTab); }, 'secondary');
@@ -324,7 +304,7 @@ async function showSettings(initialTab = 'general') {
  const apply = action('저장 후 적용', () => performSave(true), 'primary'); apply.id = 'settings-apply';
  controls.append(reload, save, apply); footer.append(error, controls); modal.append(header, banner, notice, tabs, panels, footer); document.body.append(modal);
  function setError(text) { error.textContent = text; error.classList.remove('success'); }
- function busy(value) { for (const b of [reload, save, apply, discoverFolders, discoverRules, importButton, aiTestLocal, aiTestLive, rcTest]) if(b)b.disabled = value; }
+ function busy(value) { for (const b of [reload, save, apply, discoverFolders, discoverRules, aiTestLocal, aiTestLive]) if(b)b.disabled = value; }
  function collectAI(){
   const providers=aiProviderRows.map(x=>{const p=x.source;return {id:p.id,name:p.name||providerTitle(p.type),type:p.type,enabled:x.enabled.checked,timeout_seconds:p.timeout_seconds||(p.type==='openai_compatible'?120:180),concurrency:p.concurrency||(p.type==='openai_compatible'?2:1),base_url:x.base?(x.base.value.trim()||'https://api.openai.com/v1'):(p.base_url||''),api_key:x.key?x.key.value:'',clear_api_key:x.clear?x.clear.checked:false,has_api_key:!!p.has_api_key,executable:x.executable?(x.executable.value.trim()||defaultCLIExecutable(p.type)):(p.executable||''),work_dir:p.work_dir||''};});
   const models=aiModelRows.filter(x=>x.model.value.trim()).map(x=>({id:x.id,provider_id:x.providerID,name:x.name||x.model.value.trim(),model:x.model.value.trim(),enabled:x.enabled.checked,default_effort:x.effort.value||'provider_default',allowed_efforts:x.allowed,supported_efforts:x.supported,capability_source:x.source,capability_checked_at:x.checked}));
@@ -334,13 +314,13 @@ async function showSettings(initialTab = 'general') {
   if (keyReading) throw new Error('키 파일을 읽는 중입니다. 잠시 후 저장하세요.');
   const recipients = [...new Set(recipientChecks.filter(c => c.node.checked).map(c => c.name))].filter(Boolean);
   const m={enabled:refs['mail-enabled'].checked,username:refs['mail-user'].value,password:refs['mail-password'].value,host:'imap.naver.com:993',folder:refs['mail-folder'].value,account:s.mail.account||'naver-main',recipient_usernames:recipients,subject_filter:refs['mail-subject-filter'].value.trim(),poll_seconds:Number(refs['mail-poll'].value),max_age_minutes:Number(refs['mail-age'].value)};
-  return {revision:snapshot.revision, settings:{public_url:refs['public-url'].value, max_file_bytes:Math.round(Number(refs['max-file'].value)*1048576), storage_quota_bytes:Math.round(Number(refs.quota.value)*1073741824), session_hours:Number(refs.session.value), auth_retention_minutes:Number(refs.retention.value), max_messages:Number(refs.messages.value), mail:m, fcm:{enabled:refs['fcm-enabled'].checked, project_id:refs['fcm-project'].value, service_account_json:serviceAccountJSON, clear_key:refs['fcm-clear'].checked}, ai:collectAI(), remotecontrol:collectRemoteControl()}};
+  return {revision:snapshot.revision, settings:{public_url:refs['public-url'].value, max_file_bytes:Math.round(Number(refs['max-file'].value)*1048576), storage_quota_bytes:Math.round(Number(refs.quota.value)*1073741824), session_hours:Number(refs.session.value), auth_retention_minutes:Number(refs.retention.value), max_messages:Number(refs.messages.value), mail:m, fcm:{enabled:refs['fcm-enabled'].checked, project_id:refs['fcm-project'].value, service_account_json:serviceAccountJSON, clear_key:refs['fcm-clear'].checked}, ai:collectAI()}};
  }
  async function performSave(doApply) {
   busy(true); setError('');
   try {
    const request = payload(); request.apply = doApply;
-   const result = await api('/settings', 'POST', request); refs['mail-password'].value = ''; refs['rc-password'].value = ''; serviceAccountJSON = ''; keyInput.value = '';
+   const result = await api('/settings', 'POST', request); refs['mail-password'].value = ''; serviceAccountJSON = ''; keyInput.value = '';
    if (doApply) { closeSettings(); toast('저장했습니다. 설정을 적용하는 중입니다.'); await waitForSettingsApply(result.revision); if (typeof refreshAICatalog === 'function') await refreshAICatalog().catch(()=>{}); if (typeof refreshAIFriends === 'function') await refreshAIFriends().catch(()=>{}); await showSettings(activeTab); toast('설정을 적용했습니다.'); }
    else { await showSettings(activeTab); toast('JSON에 저장했습니다. 실제 변경은 저장 후 적용을 눌러 반영하세요.'); }
   } catch (e) { setError(e.message); if (!modal.isConnected) toast(e.message); } finally { busy(false); }
@@ -372,17 +352,7 @@ async function showSettings(initialTab = 'general') {
    discoveryStatus.textContent=lines.join('\n');if(!result.ok)setError('진단 결과에서 실패 단계 또는 오류 항목을 확인하세요.');await refreshRooms();if(currentRoom?.kind==='auth')await reloadMessages();
   }catch(e){clearInterval(timer);discoveryStatus.textContent='수집 테스트 요청 실패: '+e.message;setError(e.message);}finally{clearInterval(timer);busy(false);}
  }
- async function performImport() {
-  busy(true); setError('');
-  try {
-   const file = iniInput.files[0]; if (!file) throw new Error('Setting.ini 파일을 선택하세요.'); if (file.size > 65536) throw new Error('INI 파일은 64KiB 이하여야 합니다.');
-   if (!confirm('메일 설정을 INI 값으로 저장하고 메일 수집을 끌까요? 다른 미저장 입력은 반영되지 않습니다.')) return;
-   const bytes = new Uint8Array(await file.arrayBuffer()); let text;
-   if (bytes[0] === 0xff && bytes[1] === 0xfe) text = new TextDecoder('utf-16le').decode(bytes); else if (bytes[0] === 0xfe && bytes[1] === 0xff) text = new TextDecoder('utf-16be').decode(bytes); else { try { text = new TextDecoder('utf-8', {fatal:true}).decode(bytes); } catch { text = new TextDecoder('euc-kr', {fatal:true}).decode(bytes); } }
-   await api('/settings/import-ini', 'POST', {revision:snapshot.revision, ini_text:text}); iniInput.value = ''; await showSettings('mail'); toast('INI를 JSON으로 가져왔습니다. 서비스와 수신 사용자를 확인하세요.');
-  } catch (e) { setError(e.message); } finally { busy(false); }
- }
- modal.addEventListener('close', () => { clearInterval(mailStatusTimer); serviceAccountJSON = ''; refs['mail-password'].value = ''; for(const row of aiProviderRows)if(row.key)row.key.value=''; keyInput.value = ''; iniInput.value = ''; if (settingsModal === modal) settingsModal = null; modal.remove(); });
+ modal.addEventListener('close', () => { clearInterval(mailStatusTimer); serviceAccountJSON = ''; refs['mail-password'].value = ''; for(const row of aiProviderRows)if(row.key)row.key.value=''; keyInput.value = ''; if (settingsModal === modal) settingsModal = null; modal.remove(); });
  activate(initialTab); modal.showModal();
 }
 async function waitForSettingsApply(revision) {

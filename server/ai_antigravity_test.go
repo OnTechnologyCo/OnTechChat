@@ -144,3 +144,14 @@ func TestAntigravityImageUnsupportedAndWindowsCandidates(t *testing.T) {
 		}
 	}
 }
+
+func TestAIRoomStaleModelFallsBackToActiveDefault(t *testing.T) {
+	a := &App{cfg: Config{AI: aiTestConfig()}}
+	p, m, eff, err := a.resolveAIRuntimeForRoom("deleted-old-model-id", "high")
+	if err != nil {
+		t.Fatalf("expected fallback to default model, got error: %v", err)
+	}
+	if p.ID != "test" || m.ID != "test-model" || eff != aiProviderDefaultEffort {
+		t.Fatalf("unexpected fallback runtime: p=%s m=%s eff=%s", p.ID, m.ID, eff)
+	}
+}

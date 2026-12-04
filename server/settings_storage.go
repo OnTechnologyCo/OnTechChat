@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 )
 
 // 설정 비밀은 대화 저장소와 다른 AAD를 사용합니다. key 파일은 private 폴더 ACL로 보호됩니다.
@@ -33,13 +32,6 @@ func openSetting(s *Store, purpose, value string) ([]byte, error) {
 	return out, nil
 }
 func unlockConfiguration(c *Config, s *Store) error {
-	if c.RemoteControl.PasswordEncrypted != "" {
-		b, e := openSetting(s, "remotecontrol-password", c.RemoteControl.PasswordEncrypted)
-		if e != nil {
-			return e
-		}
-		c.RemoteControl.password = string(b)
-	}
 	if c.Mail.PasswordEncrypted != "" {
 		b, e := openSetting(s, "mail-password", c.Mail.PasswordEncrypted)
 		if e != nil {
@@ -176,90 +168,15 @@ func persistConfiguration(c Config, expected string) (string, error) {
 	return digest(string(b)), nil
 }
 
-type legacyMailValues struct{ Username, Password, Host, Folder string }
-
-func parseLegacyINI(text string) (legacyMailValues, error) {
-	var out legacyMailValues
-	if len(text) > 64<<10 || !utf8.ValidString(text) || strings.ContainsRune(text, '\x00') {
-		return out, bad("INI는 UTF-8 텍스트이며 64KiB 이하여야 합니다.")
-	}
-	section := ""
-	seen := map[string]bool{}
-	for _, line := range strings.Split(strings.TrimPrefix(text, "\ufeff"), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			section = strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
-			continue
-		}
-		if section != "common" {
-			continue
-		}
-		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		k = strings.ToLower(strings.TrimSpace(k))
-		v = strings.TrimSpace(v)
-		if k != "mailid" && k != "password" && k != "imapserver" && k != "mailfolder" {
-			continue
-		}
-		if seen[k] {
-			return out, bad("INI의 동일한 설정 항목이 중복되어 있습니다.")
-		}
-		seen[k] = true
-		if len(v) >= 2 && ((v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'')) {
-			v = v[1 : len(v)-1]
-		}
-		switch k {
-		case "mailid":
-			out.Username = v
-		case "password":
-			out.Password = v
-		case "imapserver":
-			out.Host = v
-		case "mailfolder":
-			out.Folder = v
-		}
-	}
-	if out.Username == "" || out.Password == "" {
-		return out, bad("INI의 [COMMON] MailID와 Password가 필요합니다.")
-	}
-	if len(out.Password) > 1024 || strings.ContainsAny(out.Password, "\r\n\x00") {
-		return out, bad("메일 비밀번호 형식을 확인하세요.")
-	}
-	return out, nil
-}
-
-// 구 버전 파일 참조는 시작 시 한 번만 JSON으로 이전합니다. 이후 수집 루프는 외부 INI/환경 변수를 읽지 않습니다.
+// 구 버전 파일/환경변수 참조 및 제거된 설정 키는 시작 시 한 번만 정리합니다.
 func migrateConfiguration(c Config, s *Store) (Config, error) {
-	legacy := c.Mail.LegacyINI != "" || c.Mail.UsernameEnv != "" || c.Mail.PasswordEnv != "" || c.FCM.CredentialsFile != ""
+	legacy := c.Mail.LegacyINI != "" || c.Mail.UsernameEnv != "" || c.Mail.PasswordEnv != "" || c.FCM.CredentialsFile != "" || len(c.LegacyRemoteControl) > 0
 	if !legacy {
 		return c, nil
 	}
-	notices := []string{"기존 설정을 JSON으로 통합했습니다. 원본 INI/키 파일은 자동 삭제하지 않았습니다."}
+	notices := []string{"기존 설정을 JSON으로 정리했습니다."}
 	if c.Mail.PasswordEncrypted == "" {
 		u, p := os.Getenv(c.Mail.UsernameEnv), os.Getenv(c.Mail.PasswordEnv)
-		if c.Mail.LegacyINI != "" {
-			b, e := boundedFile(c.Mail.LegacyINI, 64<<10)
-			var v legacyMailValues
-			if e == nil {
-				v, e = parseLegacyINI(string(b))
-			}
-			if e == nil {
-				u, p = v.Username, v.Password
-				if v.Host != "" {
-					c.Mail.Host = v.Host
-				}
-				if v.Folder != "" {
-					c.Mail.Folder = v.Folder
-				}
-			} else {
-				notices = append(notices, "기존 INI를 읽지 못했습니다. 설정 화면에서 계정을 입력하거나 INI를 가져오세요.")
-			}
-		}
 		if c.Mail.Username == "" {
 			c.Mail.Username = u
 		}
@@ -296,6 +213,7 @@ func migrateConfiguration(c Config, s *Store) (Config, error) {
 	c.Mail.UsernameEnv = ""
 	c.Mail.PasswordEnv = ""
 	c.FCM.CredentialsFile = ""
+	c.LegacyRemoteControl = nil
 	c.SchemaVersion = 2
 	if e := c.validate(); e != nil {
 		c.Mail.Enabled = false

@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-const version = "1.15.40"
+const version = "1.15.41"
 
 type AutoHTTPSConfig struct {
 	Enabled     bool   `json:"enabled"`
@@ -39,9 +39,9 @@ type Config struct {
 	MaxMessages          int                 `json:"max_messages"`
 	Mail                 MailConfig          `json:"mail"`
 	FCM                  FCMConfig           `json:"fcm"`
-	AI                   AIConfig            `json:"ai,omitempty"`
-	Agent                AgentConfig         `json:"agent,omitempty"`
-	RemoteControl        RemoteControlConfig `json:"remotecontrol,omitempty"`
+	AI                   AIConfig        `json:"ai,omitempty"`
+	Agent                AgentConfig     `json:"agent,omitempty"`
+	LegacyRemoteControl  json.RawMessage `json:"remotecontrol,omitempty"`
 }
 type MailConfig struct {
 	SubjectFilter      string   `json:"subject_filter,omitempty"`
@@ -117,7 +117,7 @@ func decodeConfiguration(raw []byte, path string) (Config, error) {
 	if e != nil {
 		return c, e
 	}
-	for _, p := range []*string{&c.DataDir, &c.TLSCert, &c.TLSKey, &c.Mail.LegacyINI, &c.FCM.CredentialsFile} {
+	for _, p := range []*string{&c.DataDir, &c.TLSCert, &c.TLSKey, &c.FCM.CredentialsFile} {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(base, *p)
 		}
@@ -130,9 +130,6 @@ func decodeConfiguration(raw []byte, path string) (Config, error) {
 }
 func (c Config) validate() error {
 	if e := validateAutoHTTPS(c.AutoHTTPS, c.Listen); e != nil {
-		return e
-	}
-	if e := validateRemoteControl(c.RemoteControl); e != nil {
 		return e
 	}
 	if c.Mail.Preset != "" && c.Mail.Preset != "custom" && c.Mail.Preset != "riot" {

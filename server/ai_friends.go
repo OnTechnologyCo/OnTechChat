@@ -162,10 +162,25 @@ func (a *App) openAIFriend(w http.ResponseWriter, r *http.Request, u User) {
 		return
 	}
 	if existing != "" {
+		if _, model, effort, rerr := a.resolveAIRuntime("", ""); rerr == nil {
+			_ = a.store.update(func(st *State) error {
+				room, ok := st.Rooms[existing]
+				if !ok || room.Kind != "ai" || room.OwnerID != u.ID {
+					return errUnchanged
+				}
+				if room.AIModelID == model.ID && room.AIEffort == effort {
+					return errUnchanged
+				}
+				room.AIModelID, room.AIEffort = model.ID, effort
+				st.Rooms[existing] = room
+				return nil
+			})
+		}
 		if err = a.reopenRoomInList(existing, u.ID); err != nil {
 			fail(w, err)
 			return
 		}
+		a.changed(existing)
 		respond(w, 200, map[string]any{"id": existing, "kind": "ai", "existing": true})
 		return
 	}
