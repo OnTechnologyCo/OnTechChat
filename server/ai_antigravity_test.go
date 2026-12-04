@@ -171,3 +171,54 @@ func TestAIRoomStaleModelFallsBackToActiveDefault(t *testing.T) {
 		t.Fatalf("unexpected fallback runtime: p=%s m=%s eff=%s", p.ID, m.ID, eff)
 	}
 }
+
+type antigravityRetryRunner struct {
+	calls [][]string
+}
+
+func (r *antigravityRetryRunner) Run(_ context.Context, _ string, args []string, _, _ string) ([]byte, []byte, error) {
+	r.calls = append(r.calls, append([]string(nil), args...))
+	joined := strings.Join(args, " ")
+	if strings.Contains(joined, "--model stale-model") {
+		return []byte(`{"event":"result","result":{"status":"ERROR","error":"invalid model selection: model stale-model is not recognized as a known model"}}` + "\n"), nil, errors.New("exit 1")
+	}
+	return []byte(`{"event":"result","result":{"status":"SUCCESS","response":"자동 복구 응답"}}` + "\n"), nil, nil
+}
+
+func TestAntigravityModelEffortFallbackAndFailureClassification(t *testing.T) {
+	// 1. Parenthesized effort suffix omits --effort
+	args := buildAntigravityCLIArgs("Gemini 4 Neon (High)", "medium", "")
+	if strings.Contains(strings.Join(args, " "), "--effort") {
+		t.Fatalf("parenthesized effort model should omit --effort: %v", args)
+	}
+
+	// 2. Generic failure containing init JSON "model" must NOT be misclassified as AI_CLI_MODEL_REJECTED
+	diag := []byte("{\"event\":\"init\",\"init\":{\"model\":\"gemini-4-neon\"}}\n{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"temporary backend 503\"}}\n")
+	err := antigravityFailure(context.Background(), diag)
+	var ae AIExecutionError
+	if !errors.As(err, &ae) || ae.Code != "AI_CLI_FAILED" {
+		t.Fatalf("expected AI_CLI_FAILED, got %+v", err)
+	}
+
+	// 3. Quota / rate limit classified accurately
+	quotaDiag := []byte(`{"event":"result","result":{"status":"ERROR","error":"429 RESOURCE_EXHAUSTED quota exceeded"}}`)
+	err = antigravityFailure(context.Background(), quotaDiag)
+	if !errors.As(err, &ae) || ae.Code != "AI_RATE_LIMITED" {
+		t.Fatalf("expected AI_RATE_LIMITED, got %+v", err)
+	}
+
+	// 4. Stale model automatically falls back to default agy model and succeeds
+	exe := filepath.Join(t.TempDir(), "agy.exe")
+	if err := os.WriteFile(exe, []byte("fake"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rr := &antigravityRetryRunner{}
+	p := AIProviderConfig{ID: "antigravity-cli", Type: "antigravity_cli", Enabled: true, Executable: exe}
+	text, _, _, err := runAntigravity(context.Background(), rr, p, "stale-model", "high", "안녕", "")
+	if err != nil || text != "자동 복구 응답" {
+		t.Fatalf("expected automatic default fallback success, got text=%q err=%v calls=%v", text, err, rr.calls)
+	}
+	if len(rr.calls) < 2 {
+		t.Fatalf("expected retry calls, got %v", rr.calls)
+	}
+}

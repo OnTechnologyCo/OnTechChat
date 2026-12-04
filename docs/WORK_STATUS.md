@@ -1,3 +1,19 @@
+# 완료 — 2026-12-05 Android 기본 서버 주소 빈칸화 및 Antigravity CLI 모델·추론 거부 자동 복구 (v1.15.51 / Android 1.8.15)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.51` / 트레이 `1.15.51` / Android `1.8.15` (`versionCode 195`).
+- **Android 앱 기본 서버 주소 하드코딩 제거** (`android/OnTechChat/MainActivity.cs`):
+  - 하드코딩된 `https://175.119.187.91:49333` 및 `기본 서버 주소 사용` 버튼을 제거하여, 처음 실행 시 서버 주소 입력칸이 빈칸으로 시작하도록 수정.
+- **Antigravity CLI 모델·추론 강도 거부 오류 수정 및 자동 복구** (`server/ai_antigravity.go`, `server/ai_antigravity_test.go`):
+  - `antigravityModelHasEffortSuffix`: `-high` 형식뿐 아니라 `agy models`에 표시되는 괄호 표기 `(High)`/`(Medium)`/`(Low)`/`(XHigh)`/`(Max)`도 감지해 `--effort` 중복 전달 방지.
+  - `extractAntigravityErrorText` + `antigravityFailure`: `init` JSON의 `"model"` 필드 등 단순 `"model"` 단어 포함만으로 `AI_CLI_MODEL_REJECTED`로 오분류하던 버그를 수정하고 실제 오류 메시지(`result.error`) 기준으로 정확히 분류(`AI_RATE_LIMITED` 포함).
+  - `runAntigravity`: 모델/추론 거부가 발생하면 ① `--effort` 생략 재시도 → ② `default` 모델 자동 폴백 재시도를 수행해 구 모델명·추론 설정이 남아 있어도 대화가 끊기지 않도록 보강.
+- **검증 및 배포 파일** (실제 PC 설치 및 휴대전화 Play 스토어 업로드는 배포 후 확인 필요):
+  - `server` Antigravity·CLI 테스트(`TestAntigravityModelEffortFallbackAndFailureClassification` 포함 9건 통과), `android/Tests` 202건 + `NotificationPolicy.Tests` 22건 통과.
+  - `build.ps1 -Target Android`, `-Target PlayStore`, `-Target Server -Validation HTTPSSetup` 모두 통과.
+  - `output/OnTechChat-Server-Setup-v1.15.51-x64.exe`: `34415835` bytes / SHA256 `8f964352d1d3f7122efaf06cee9763028a6f9d8016d11153bea8b4f7475bdf31`.
+  - `output/OnTechChat-v1.8.15-arm64.apk`: `28495452` bytes / SHA256 `09e40fd0165386356277ffa69734f5cebb7c94764e2484a21953e38c53d7f3fc`.
+  - `output/OnTechChat-v1.8.15-play.aab`: `28319610` bytes / SHA256 `66e840309cd53ee36acecf5a5734ac66cabdfba5f3931ef96217cc2a1072fc36` (`REQUEST_INSTALL_PACKAGES` 없음 검증).
+
 # 완료 — 2026-12-05 실시간 SSE '연결 복구 중' 반복 끊김 원인 수정 (v1.15.50)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.50` / 트레이 `1.15.50` / Android `1.8.14` (`versionCode 194`).

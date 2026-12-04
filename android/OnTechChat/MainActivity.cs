@@ -159,17 +159,14 @@ public sealed partial class MainActivity : Activity
         hero.AddView(heroText);
         card.AddView(hero, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(14) });
 
-        var hint = new TextView(this) { Text = "온테크 서버 주소가 기본으로 입력됩니다.\n주소 연결을 확인한 뒤 채팅 계정으로 로그인하세요.\n네이버 메일 비밀번호가 아닌, 관리자가 발급한 채팅 비밀번호를 입력합니다.", TextSize = 12.5f };
+        var hint = new TextView(this) { Text = "운영 중인 온테크 서버 HTTPS 주소를 입력한 뒤 채팅 계정으로 로그인하세요.\n네이버 메일 비밀번호가 아닌, 관리자가 발급한 채팅 비밀번호를 입력합니다.", TextSize = 12.5f };
         hint.SetTextColor(Color.Rgb(100, 116, 139));
         hint.SetLineSpacing(Dp(3), 1f);
         card.AddView(hint, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(16) });
 
         var address = Input(card, "서버 HTTPS 주소", "https://chat.example.com", InputTypes.ClassText | InputTypes.TextVariationUri);
         var savedAddress = SecureState.Read().Origin.TrimEnd('/');
-        address.Text = string.IsNullOrWhiteSpace(savedAddress) ? "https://175.119.187.91:49333" : savedAddress;
-        var useDefault = BuildRoundedAction("기본 서버 주소 사용", Color.Rgb(241, 245, 249), Color.Rgb(51, 65, 85), Color.Rgb(226, 232, 240));
-        useDefault.Click += (_, _) => { address.Text = "https://175.119.187.91:49333"; status.Text = "기본 주소를 입력했습니다. 주소 연결만 확인을 누르세요."; };
-        card.AddView(useDefault, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(14) });
+        address.Text = string.IsNullOrWhiteSpace(savedAddress) ? "" : savedAddress;
         var username = Input(card, "채팅 아이디", "한글 아이디도 사용 가능", InputTypes.ClassText | InputTypes.TextVariationVisiblePassword);
         var password = Input(card, "채팅 비밀번호", "비밀번호", InputTypes.ClassText | InputTypes.TextVariationPassword);
 

@@ -20,7 +20,11 @@ func isAutomaticAgentProvider(providerType string) bool {
 
 func antigravityModelHasEffortSuffix(model string) bool {
 	m := strings.ToLower(strings.TrimSpace(model))
-	for _, suffix := range []string{"-low", "-medium", "-high", "-xhigh", "-max"} {
+	for _, suffix := range []string{
+		"-low", "-medium", "-high", "-xhigh", "-max",
+		"(low)", "(medium)", "(high)", "(xhigh)", "(max)",
+		" low", " medium", " high", " xhigh", " max",
+	} {
 		if strings.HasSuffix(m, suffix) {
 			return true
 		}
@@ -61,6 +65,32 @@ func encodeAntigravityStreamInput(prompt string) (string, error) {
 	return string(raw) + "\n", nil
 }
 
+func extractAntigravityErrorText(diagnostic []byte) string {
+	for _, line := range bytes.Split(diagnostic, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 || line[0] != '{' {
+			continue
+		}
+		var env struct {
+			Event  string `json:"event"`
+			Error  string `json:"error"`
+			Result *struct {
+				Error string `json:"error"`
+			} `json:"result"`
+		}
+		if json.Unmarshal(line, &env) != nil {
+			continue
+		}
+		if env.Result != nil && strings.TrimSpace(env.Result.Error) != "" {
+			return strings.TrimSpace(env.Result.Error)
+		}
+		if strings.TrimSpace(env.Error) != "" {
+			return strings.TrimSpace(env.Error)
+		}
+	}
+	return string(diagnostic)
+}
+
 func antigravityFailure(ctx context.Context, diagnostic []byte) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return AIExecutionError{Code: "AI_TIMEOUT", Public: "AI 응답 시간이 초과되었습니다."}
@@ -68,15 +98,17 @@ func antigravityFailure(ctx context.Context, diagnostic []byte) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	text := strings.ToLower(string(diagnostic))
-	code, message := "AI_CLI_FAILED", "Antigravity CLI 호출에 실패했습니다. 서버 실행 계정(트레이 → AI 서비스 계정 설정)에서 agy 로그인과 모델 설정을 확인하세요."
+	text := strings.ToLower(extractAntigravityErrorText(diagnostic))
+	code, message := "AI_CLI_FAILED", "Antigravity CLI 호출에 실패했습니다. 트레이 로컬 AI CLI 연결과 agy 로그인 상태를 확인하세요."
 	switch {
 	case strings.Contains(text, "401"), strings.Contains(text, "unauthorized"), strings.Contains(text, "not logged"), strings.Contains(text, "login"), strings.Contains(text, "authentication"), strings.Contains(text, "unauthenticated"), strings.Contains(text, "sign in"), strings.Contains(text, "credentials"):
-		code, message = "AI_CLI_AUTH_REQUIRED", "Antigravity CLI 로그인이 필요합니다. 서버 서비스 실행 계정(트레이 → AI 서비스 계정 설정)에서 agy 로그인을 완료한 뒤 다시 시도하세요."
+		code, message = "AI_CLI_AUTH_REQUIRED", "Antigravity CLI 로그인이 필요합니다. PC에서 agy 로그인을 완료한 뒤 다시 시도하세요."
 	case strings.Contains(text, "flag provided but not defined"), strings.Contains(text, "unknown flag"), strings.Contains(text, "unknown option"):
 		code, message = "AI_CLI_VERSION_UNSUPPORTED", "설치 PC의 Antigravity CLI 버전이 실행 옵션을 지원하지 않습니다. agy를 업데이트한 뒤 다시 확인하세요."
-	case strings.Contains(text, "conflicts with --effort"), strings.Contains(text, "invalid model"), strings.Contains(text, "unknown model"), strings.Contains(text, "model not found"), strings.Contains(text, "model"), strings.Contains(text, "effort"):
+	case strings.Contains(text, "conflicts with --effort"), strings.Contains(text, "--effort is not supported"), strings.Contains(text, "invalid model"), strings.Contains(text, "unknown model"), strings.Contains(text, "model not found"), strings.Contains(text, "not recognized as a known model"), strings.Contains(text, "invalid effort"), strings.Contains(text, "unsupported effort"):
 		code, message = "AI_CLI_MODEL_REJECTED", "Antigravity CLI가 선택한 모델 또는 추론 강도를 거부했습니다. 모델을 default로 두거나 agy models에 표시된 이름을 사용하세요."
+	case strings.Contains(text, "429"), strings.Contains(text, "rate limit"), strings.Contains(text, "quota"), strings.Contains(text, "resource_exhausted"), strings.Contains(text, "overloaded"):
+		code, message = "AI_RATE_LIMITED", "Antigravity AI 사용 한도 또는 일시적 혼잡으로 응답하지 못했습니다. 잠시 후 다시 시도하세요."
 	}
 	return AIExecutionError{Code: code, Public: message}
 }
@@ -194,7 +226,6 @@ func runAntigravity(ctx context.Context, runner aiCommandRunner, p AIProviderCon
 	if err != nil {
 		return "", nil, "", err
 	}
-	args := buildAntigravityCLIArgs(model, effort, schemaPath)
 	execCtx := ctx
 	if p.analysisOnly {
 		execCtx = withAIMedia(ctx, nil)
@@ -207,12 +238,39 @@ func runAntigravity(ctx context.Context, runner aiCommandRunner, p AIProviderCon
 			defer os.RemoveAll(workDir)
 		}
 	}
-	out, diagnostic, err := runner.Run(execCtx, executable, args, stdin, workDir)
-	if err != nil {
-		if errors.Is(err, os.ErrPermission) {
-			return "", nil, "", AIExecutionError{Code: "AI_CLI_ACCESS_DENIED", Public: "서버 실행 계정에 Antigravity CLI 실행 권한이 없습니다."}
+	runAttempt := func(tryModel, tryEffort string) ([]byte, error) {
+		args := buildAntigravityCLIArgs(tryModel, tryEffort, schemaPath)
+		out, diagnostic, runErr := runner.Run(execCtx, executable, args, stdin, workDir)
+		if runErr != nil {
+			if errors.Is(runErr, os.ErrPermission) {
+				return nil, AIExecutionError{Code: "AI_CLI_ACCESS_DENIED", Public: "서버 실행 계정에 Antigravity CLI 실행 권한이 없습니다."}
+			}
+			return nil, antigravityFailure(ctx, append(diagnostic, out...))
 		}
-		return "", nil, "", antigravityFailure(ctx, append(diagnostic, out...))
+		return out, nil
+	}
+	out, err := runAttempt(model, effort)
+	if err != nil && ctx.Err() == nil {
+		var ae AIExecutionError
+		if errors.As(err, &ae) && ae.Code == "AI_CLI_MODEL_REJECTED" {
+			hasEffort := effort != "" && effort != aiProviderDefaultEffort && !antigravityModelHasEffortSuffix(model)
+			hasExplicitModel := strings.TrimSpace(model) != "" && !strings.EqualFold(strings.TrimSpace(model), "default")
+			if hasEffort {
+				if retryOut, retryErr := runAttempt(model, ""); retryErr == nil {
+					out, err = retryOut, nil
+				} else {
+					err = retryErr
+				}
+			}
+			if err != nil && hasExplicitModel && errors.As(err, &ae) && ae.Code == "AI_CLI_MODEL_REJECTED" {
+				if retryOut, retryErr := runAttempt("default", ""); retryErr == nil {
+					out, err = retryOut, nil
+				}
+			}
+		}
+	}
+	if err != nil {
+		return "", nil, "", err
 	}
 	text, structured, observed, parseErr := parseAntigravityResponse(out)
 	if parseErr == nil && !isBridge && !p.analysisOnly {
