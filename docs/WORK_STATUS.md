@@ -1,3 +1,15 @@
+# 완료 — GitHub v1.15.38 정식 릴리스 게시 (2026-12-05 00:06 KST)
+
+- 소스 커밋 및 태그: `e69993906cfd4ca034c19c1f70648e039e0bad06` (`main`, 태그 `v1.15.38`).
+- 정식 최신 릴리스: `https://github.com/OnTechnologyCo/OnTechChat/releases/tag/v1.15.38`
+- 업로드 자산 5개 공개 검증 완료 (비로그인 `/releases/latest` API·크기·SHA256·HTTP 200 일치):
+  - `OnTechChat-Server-Setup-v1.15.38-x64.exe` (`34398648` bytes / SHA256 `5e63fd42634a9c73f48ea097da8f5f9405a5fa177421dd8d03cd836e9e9d1793`)
+  - `OnTechChat-v1.8.13-arm64.apk` (`28503644` bytes / SHA256 `e8581b7dda022d3adc680c1b23b2b37dc8a7f0e480feb902f98deb11f44365fa`)
+  - `android-update.json` (`526` bytes / SHA256 `80ef18abcfb6d431f6326a8f4fefea6bae002d8a1db470d851643f2e6dad1412`)
+  - `manifest.json` (`965` bytes / SHA256 `61956480bff661cdd19d5b3cbdd60e7cd83726f5874b7ae23fac158d611c57dc`)
+  - `SHA256SUMS.txt` (`389` bytes / SHA256 `29d8edaf93580729bdaaa240278c7d5933825233cb11cf4fe5c685c7d7712784`)
+- 임시 `scripts/share.py` 공유 터널 종료 완료. 운영 서버 및 실기기 설치는 별도 수행 필요.
+
 # 완료 — 2026-12-05 AI 설정 화면 간소화 및 4종 AI 연결(Antigravity · Codex · Claude Code · OpenAI API) 지원 (v1.15.38)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.38` / Android `1.8.13` (`versionCode 193`, 변경 없음).
