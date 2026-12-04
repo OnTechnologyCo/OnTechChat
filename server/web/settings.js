@@ -85,9 +85,9 @@ async function showSettings(initialTab = 'general') {
  const unique=v=>[...new Set((v||[]).filter(Boolean))];
  const rowInput=(parent,label,type,value)=>{const l=el('label','settings-field',label),x=el('input');x.type=type;x.value=value??'';l.append(x);parent.append(l);return x;};
  const providerMeta={
-  antigravity_cli:{id:'antigravity-cli',title:'Antigravity',hint:'서버 실행 계정의 agy 로그인',exe:'agy',defaultModel:'default',defaultName:'Antigravity',defaultEffort:'provider_default',efforts:['low','medium','high','xhigh','max']},
+  antigravity_cli:{id:'antigravity-cli',title:'Antigravity',hint:'트레이 로컬 AI CLI 연결',exe:'agy',defaultModel:'default',defaultName:'Antigravity',defaultEffort:'provider_default',efforts:['low','medium','high','xhigh','max']},
   codex_cli:{id:'codex-cli',title:'Codex',hint:'서버 Codex 로그인',exe:'codex',defaultModel:'gpt-6-astra',defaultName:'Codex',defaultEffort:'medium',efforts:['low','medium','high','xhigh','max','ultra']},
-  claude_cli:{id:'claude-cli',title:'Claude Code',hint:'서버 실행 계정의 Claude 로그인',exe:'claude',defaultModel:'sonnet',defaultName:'Claude Code',defaultEffort:'high',efforts:['low','medium','high','xhigh','max']},
+  claude_cli:{id:'claude-cli',title:'Claude Code',hint:'트레이 로컬 AI CLI 연결',exe:'claude',defaultModel:'sonnet',defaultName:'Claude Code',defaultEffort:'high',efforts:['low','medium','high','xhigh','max']},
   openai_compatible:{id:'openai',title:'OpenAI API',hint:'API 키 연결',exe:'',base:'https://api.openai.com/v1',defaultModel:'gpt-4.1',defaultName:'OpenAI API',defaultEffort:'provider_default',efforts:['low','medium','high']}
  };
  const providerTitle=t=>providerMeta[t]?.title||t;
@@ -180,7 +180,7 @@ async function showSettings(initialTab = 'general') {
    providerRow.clear=el('input');providerRow.clear.type='checkbox';const clearLabel=el('label','settings-check');clearLabel.append(providerRow.clear,el('span','',p.has_api_key?'저장된 API 키 삭제':'저장된 API 키 삭제 (현재 키 없음)'));adv.append(clearLabel);
   }else{
    providerRow.executable=rowInput(adv,'CLI 실행 경로 (비우면 자동 탐색)','text',p.executable||'');providerRow.executable.placeholder=defaultCLIExecutable(p.type);
-   if(p.type==='antigravity_cli'||p.type==='claude_cli')adv.append(el('p','subtle','기본 서비스 계정(LocalService)은 개인 폴더의 CLI·로그인에 접근할 수 없습니다. 로그인된 Windows 계정으로 실행하려면 트레이 → AI 서비스 계정 설정을 확인하세요.'));
+   if(p.type==='antigravity_cli'||p.type==='claude_cli')adv.append(el('p','subtle','Windows 비밀번호 없이 사용하려면 서버 PC 트레이 우클릭 → 「로컬 AI CLI 연결 (Antigravity·Claude)」을 한 번 켜 주세요.'));
   }
   body.append(adv);
   aiProvidersBox.append(card);aiProviderRows.push(providerRow);
@@ -335,7 +335,7 @@ async function showSettings(initialTab = 'general') {
   const row=aiModelRows.find(x=>x.id===modelID),effort=row?.effort.value||'provider_default';
   if(live&&!confirm('실제 모델 호출은 계정 한도 또는 API 비용을 사용할 수 있습니다. 한 번 호출할까요?'))return;
   busy(true);setError('');aiTestStatus.textContent=live?'실제 모델 호출 중…':'설정과 실행 환경 확인 중…';
-  try{const result=await api('/settings/test-ai','POST',{revision:snapshot.revision,ai:collectAI(),model_id:modelID,effort,live});if(result.ok){const isCLI=!!result.cli_diagnostics,found=result.resolved_executable?(' · CLI='+result.resolved_executable):(isCLI&&result.executable_found===false?' · CLI 경로 자동 발견 안 됨':'');aiTestStatus.textContent=live?('실제 호출 성공 · sent='+((result.sent_effort)||'provider_default')+(result.observed_model?' · model='+result.observed_model:'')):('설정 확인 완료'+found+' · 실제 동작은 모델 테스트로 확인');aiTestStatus.classList.add('success');}else{aiTestStatus.textContent='사용 불가 · '+(result.error||(result.reason==='credential_missing'?'API 키를 입력한 뒤 다시 확인하세요.':result.reason==='executable_missing'?'서버에서 CLI를 찾지 못했습니다. 고급 설정에 실제 실행 경로를 입력하세요.':result.reason==='server_login_required'?'공용 Codex 준비 완료 · 서버 PC 트레이 → 서버용 Codex 로그인에서 한 번 로그인하세요.':result.reason==='executable_access_denied'?'서버에서 CLI 경로에 접근할 수 없습니다. 권한 또는 설치 경로를 확인하세요.':result.reason)||result.error_code||'연결을 확인하세요.');aiTestStatus.classList.remove('success');}if(result.cli_diagnostics){const d=result.cli_diagnostics;aiTestStatus.textContent+=' · 서버='+d.server_host+' · 계정='+d.server_account+' · v'+d.server_version;}}
+  try{const result=await api('/settings/test-ai','POST',{revision:snapshot.revision,ai:collectAI(),model_id:modelID,effort,live});if(result.ok){const isCLI=!!result.cli_diagnostics,found=result.resolved_executable?(' · CLI='+result.resolved_executable):(isCLI&&result.executable_found===false?' · CLI 경로 자동 발견 안 됨':'');aiTestStatus.textContent=live?('실제 호출 성공 · sent='+((result.sent_effort)||'provider_default')+(result.observed_model?' · model='+result.observed_model:'')):('설정 확인 완료'+found+' · 실제 동작은 모델 테스트로 확인');aiTestStatus.classList.add('success');}else{aiTestStatus.textContent='사용 불가 · '+(result.error||(result.reason==='credential_missing'?'API 키를 입력한 뒤 다시 확인하세요.':result.reason==='executable_missing'?'서버에서 CLI를 찾지 못했습니다. 트레이 우클릭 → 「로컬 AI CLI 연결」을 켜거나 고급 설정에 경로를 입력하세요.':result.reason==='server_login_required'?'공용 Codex 준비 완료 · 서버 PC 트레이 → 서버용 Codex 로그인에서 한 번 로그인하세요.':result.reason==='executable_access_denied'?'서버 실행 계정이 CLI 경로에 접근할 수 없습니다. 트레이 우클릭 → 「로컬 AI CLI 연결」을 한 번 켜 주세요 (Windows 비밀번호 불필요).':result.reason)||result.error_code||'연결을 확인하세요.');aiTestStatus.classList.remove('success');}if(result.cli_diagnostics){const d=result.cli_diagnostics;aiTestStatus.textContent+=' · 서버='+d.server_host+' · 계정='+d.server_account+' · v'+d.server_version;}}
   catch(e){aiTestStatus.textContent=e.message;setError(e.message);}finally{busy(false);}
  }
  async function performDiscovery(){

@@ -94,6 +94,7 @@ func parseAntigravityResponse(out []byte) (string, json.RawMessage, string, erro
 		return "", nil, "", AIExecutionError{Code: "AI_EMPTY_RESPONSE", Public: "Antigravity CLI가 빈 응답을 반환했습니다."}
 	}
 	var observed string
+	var streamed strings.Builder
 	var finalResult *antigravityResultPayload
 	for _, line := range bytes.Split(trimmed, []byte("\n")) {
 		line = bytes.TrimSpace(line)
@@ -106,6 +107,10 @@ func parseAntigravityResponse(out []byte) (string, json.RawMessage, string, erro
 			Init   *struct {
 				Model string `json:"model"`
 			} `json:"init"`
+			StepUpdate *struct {
+				StepType  string `json:"step_type"`
+				TextDelta string `json:"text_delta"`
+			} `json:"step_update"`
 			Result           *antigravityResultPayload `json:"result"`
 			Response         string                    `json:"response"`
 			Error            string                    `json:"error"`
@@ -116,6 +121,9 @@ func parseAntigravityResponse(out []byte) (string, json.RawMessage, string, erro
 		}
 		if envelope.Event == "init" && envelope.Init != nil && strings.TrimSpace(envelope.Init.Model) != "" {
 			observed = strings.TrimSpace(envelope.Init.Model)
+		}
+		if envelope.Event == "step_update" && envelope.StepUpdate != nil && envelope.StepUpdate.StepType == "agent_response" && envelope.StepUpdate.TextDelta != "" {
+			streamed.WriteString(envelope.StepUpdate.TextDelta)
 		}
 		if envelope.Event == "result" && envelope.Result != nil {
 			res := *envelope.Result
@@ -129,10 +137,17 @@ func parseAntigravityResponse(out []byte) (string, json.RawMessage, string, erro
 			}
 		}
 	}
+	streamedText := strings.TrimSpace(streamed.String())
 	if finalResult == nil {
+		if streamedText != "" {
+			return streamedText, nil, observed, nil
+		}
 		return "", nil, observed, AIExecutionError{Code: "AI_RESPONSE_INVALID", Public: "Antigravity CLI 응답 형식을 읽지 못했습니다."}
 	}
 	if !strings.EqualFold(strings.TrimSpace(finalResult.Status), "SUCCESS") {
+		if streamedText != "" && strings.TrimSpace(finalResult.Error) == "" {
+			return streamedText, nil, observed, nil
+		}
 		diag := []byte(finalResult.Error)
 		if len(diag) == 0 {
 			diag = trimmed
@@ -140,6 +155,9 @@ func parseAntigravityResponse(out []byte) (string, json.RawMessage, string, erro
 		return "", nil, observed, antigravityFailure(context.Background(), diag)
 	}
 	text := strings.TrimSpace(finalResult.Response)
+	if text == "" {
+		text = streamedText
+	}
 	structured := bytes.TrimSpace(finalResult.StructuredOutput)
 	if text == "" && (len(structured) == 0 || bytes.Equal(structured, []byte("null"))) {
 		return "", nil, observed, AIExecutionError{Code: "AI_EMPTY_RESPONSE", Public: "Antigravity CLI가 빈 응답을 반환했습니다."}

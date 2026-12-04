@@ -1,3 +1,21 @@
+# 완료 — 2026-12-05 로컬 AI CLI 브리지(서비스 암호 불필요) 및 CLI 무응답 방지 복구 (v1.15.46)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.46` / 트레이 `1.15.46` / Android `1.8.13` (`versionCode 193`).
+- **트레이 로컬 AI CLI 브리지 (AgentCLIHub 방식 — Windows 서비스 계정·암호 불필요)**:
+  - `server/cli_bridge.go`, `tray/cli_bridge_windows.go`, `installer/cli_bridge_windows.go`, `server/app.go`, `server/ai_provider.go`, `server/ai_chat.go`, `server/ai_friends.go`, `server/web/settings.js`, `tray/main_windows.go`, `installer/main_windows.go`:
+  - Windows 서비스(`NT AUTHORITY\LocalService`)와 데이터 폴더(`private\`) ACL은 그대로 유지하면서, 로그인한 데스크톱 사용자 세션의 트레이 프로세스가 `127.0.0.1` 루프백 전용 브리지로 `Antigravity CLI (agy.exe)`·`Claude Code CLI (claude.exe/claude.cmd)`를 직접 실행하도록 구현.
+  - 설치·업데이트 시 탐색기(Explorer) 토큰에서 로그인 사용자 SID를 읽어 `C:\ProgramData\OnTechChatServer\cli-bridge\config.json`을 자동 생성(이미 사용자가 명시적으로 해제한 `{"enabled":false}` 상태는 보존), 보호된 SDDL로 `SYSTEM`·`Administrators`·서비스 SID·해당 로그인 사용자 SID만 읽기 허용.
+  - 서버↔트레이 등록(`POST /api/internal/cli-bridge/register`)과 실행 호출 모두 루프백 전용·상수 시간 공유 비밀키(`X-OnTech-Bridge-Secret`)·CSRF 헤더(`X-OnTech-Request: 1`)·허용 provider 화이트리스트(`antigravity_cli`, `claude_cli`)·빈 임시 작업 디렉터리 격리·취소 시 프로세스 트리 종료를 적용.
+  - 트레이 메뉴에서 `로컬 AI CLI 연결 (Antigravity·Claude)…` / `✓ 로컬 AI CLI 연결됨 (해제…)`로 언제든 연결·해제 가능.
+- **CLI 사용 시 간헐적 무응답·빈 응답 방지**:
+  - `server/ai_antigravity.go`: `parseAntigravityResponse`가 스트리밍 `step_update.text_delta`(`agent_response`)를 누적 보관해 `result.response`가 비었거나 `result` 이벤트가 누락돼도 실제 답변을 복구.
+  - `server/agent_planner.go`: `decodeAgentTurn`이 마크다운 코드펜스(` ```json ... ``` `)를 제거하고, JSON이 아닌 일반 대화 텍스트를 그대로 최종 답변(`AgentPlannerTurn{Final: text}`)으로 수용(JSON 객체의 미허용·특권 필드 거부는 그대로 유지).
+  - `server/agent_jobs.go`: 자동(`auto`) 모드 첫 턴에서 CLI 플래너 JSON 스키마 파싱 실패·빈 응답·도구 미호출 등 복구 가능한 오류가 발생하면 스키마 없는 일반 대화 실행(`m.app.aiExecutor.Execute`)으로 자동 폴백해 답변이 누락되지 않도록 보강.
+- **검증 및 배포 파일** (실제 타 PC 설치·로그인 세션 실행은 별도 실PC 검증 필요):
+  - `server` 단위 테스트(`TestCLI|TestAntigravity|TestAgentPlanner|TestAgentTool|TestAIAutomatic`, 신규 `TestCLIBridgeRegistrationAuthAndExecution`·`TestCLIResponseResilience` 포함) 통과(`3.790s`), `installer` 핵심 테스트 통과(`0.491s`), `tray` 전체 테스트 통과(`1.788s`), `node --check server/web/settings.js` 통과.
+  - `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.46` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.46-x64.exe`: `34408918` bytes / SHA256 `507d54323290f5f49204003b99dc7642e39d3023b67000641a25ab9761f4975a`.
+
 # 완료 — 2026-12-05 이전 이미지 첨부 간섭 수정 및 새 AI 대화 원클릭 시작 (v1.15.45)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.45` / 트레이 `1.15.45` / Android `1.8.13` (`versionCode 193`).

@@ -18,7 +18,7 @@ import (
 //go:embed payload.zip
 var payload []byte
 
-const installerVersion = "1.15.45"
+const installerVersion = "1.15.46"
 const serviceName = "OnTechChatServer"
 const installID = "ontechdev.chatserver.windows.v1"
 

@@ -171,9 +171,27 @@ func (p *claudeAgentPlanner) Next(ctx context.Context, provider AIProviderConfig
 	return decodeAgentTurn(raw)
 }
 
+func stripMarkdownJSONFence(raw []byte) []byte {
+	s := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(s, "```") {
+		if nl := strings.IndexByte(s, '\n'); nl >= 0 {
+			s = strings.TrimSpace(s[nl+1:])
+			s = strings.TrimSuffix(s, "```")
+			s = strings.TrimSpace(s)
+		}
+	}
+	return []byte(s)
+}
+
 func decodeAgentTurn(raw []byte) (AgentPlannerTurn, error) {
+	cleaned := stripMarkdownJSONFence(raw)
+	// If a CLI returned plain conversational text (not a JSON object), deliver it
+	// directly as the final answer instead of failing with a schema error.
+	if len(cleaned) > 0 && cleaned[0] != '{' && cleaned[0] != '[' {
+		return AgentPlannerTurn{Final: string(cleaned)}, nil
+	}
 	var turn AgentPlannerTurn
-	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder := json.NewDecoder(bytes.NewReader(cleaned))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&turn); err != nil {
 		return turn, AIExecutionError{Code: "AGENT_PLANNER_SCHEMA", Public: "AI 작업 계획이 허용된 형식과 다릅니다."}

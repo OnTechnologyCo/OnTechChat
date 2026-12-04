@@ -218,6 +218,9 @@ func safeAIProcessEnv() []string {
 	return out
 }
 func (execAICommandRunner) Run(ctx context.Context, executable string, args []string, stdin, workDir string) ([]byte, []byte, error) {
+	if providerType, _, ok := parseCLIBridgeExecutable(executable); ok {
+		return runViaCLIBridge(ctx, providerType, args, stdin)
+	}
 	dir := strings.TrimSpace(workDir)
 	if dir == "" {
 		var err error
@@ -687,6 +690,11 @@ func resolveAIConfigurationExecutable(p AIProviderConfig) (string, bool) {
 	if p.Type == "codex_cli" {
 		if common := sharedCodexExecutable(); regularCLIFile(common) {
 			return common, true
+		}
+	}
+	if p.Type == "antigravity_cli" || p.Type == "claude_cli" {
+		if bridged, ok := activeCLIBridgeExecutable(p.Type); ok {
+			return bridged, true
 		}
 	}
 	raw := strings.Trim(strings.TrimSpace(p.Executable), "\"")

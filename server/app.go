@@ -421,6 +421,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/settings/test-ai", auth(a.testAISettings))
 	mux.HandleFunc("POST /api/settings/discover-mail", auth(a.discoverMailSettings))
 	mux.HandleFunc("POST /api/settings/collect-mail", auth(a.collectMailSettings))
+	mux.HandleFunc("POST /api/internal/cli-bridge/register", a.registerCLIBridge)
 	mux.HandleFunc("GET /api/devices", auth(a.devices))
 	mux.HandleFunc("GET /api/devices/{id}/location-sharing", auth(a.getDeviceLocationSharing))
 	mux.HandleFunc("PATCH /api/devices/{id}/location-sharing", auth(a.setDeviceLocationSharing))

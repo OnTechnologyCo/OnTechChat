@@ -287,6 +287,9 @@ func install(p paths) (err error) {
 	if err = protectSharedCodexProgram(p, sidText); err != nil {
 		return err
 	}
+	if err = ensureDesktopCLIBridge(p, sidText); err != nil {
+		return err
+	}
 	for _, file := range []string{p.config, filepath.Join(p.data, "install-record.json")} {
 		if err = denyReparse(file); err != nil {
 			return err
@@ -505,6 +508,9 @@ func main() {
 	httpsFirewall := flag.Bool("https-firewall", false, "open automatic HTTPS TCP 443 firewall settings")
 	aiAccount := flag.Bool("ai-account", false, "open Windows service logon account settings")
 	codexLogin := flag.Bool("codex-login", false, "sign in to server-owned Codex home")
+	cliBridge := flag.Bool("cli-bridge", false, "enable or disable local desktop CLI bridge")
+	bridgeUserSID := flag.String("user-sid", "", "approved desktop user SID for local CLI bridge")
+	bridgeUserName := flag.String("user-name", "", "approved desktop username for local CLI bridge")
 	protocol := flag.String("protocol", "", "validated local firewall settings URI only")
 	remove := flag.Bool("uninstall", false, "uninstall")
 	purgeData := flag.Bool("purge-data", false, "internal removal option confirmed by user")
@@ -614,6 +620,8 @@ func main() {
 		return
 	}
 	switch {
+	case *cliBridge:
+		err = configureCLIBridge(p, *bridgeUserSID, *bridgeUserName)
 	case *codexLogin:
 		err = sharedCodexLogin(p)
 	case *aiAccount:

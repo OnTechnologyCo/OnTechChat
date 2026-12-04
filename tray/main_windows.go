@@ -3,11 +3,13 @@
 package tray
 
 import (
+	"context"
 	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -41,6 +43,7 @@ const (
 	idFirewall   = 110
 	idAIAccount  = 111
 	idCodexLogin = 112
+	idCLIBridge  = 113
 )
 
 type point struct{ X, Y int32 }
@@ -167,6 +170,10 @@ func (a *trayUI) makeMenu() (uintptr, error) {
 		}
 		return nil
 	}
+	bridgeText := "로컬 AI CLI 연결 (Antigravity·Claude)…"
+	if _, ok := readTrayCLIBridgeConfig(); ok {
+		bridgeText = "✓ 로컬 AI CLI 연결됨 (해제…)"
+	}
 	rows := []struct {
 		id    uintptr
 		text  string
@@ -174,7 +181,7 @@ func (a *trayUI) makeMenu() (uintptr, error) {
 	}{
 		{0, a.state.text() + " · v" + trayVersion, 2}, {idOpen, "채팅 화면 열기 (더블클릭)", 0}, {idSettings, "서버 설정 열기", 0}, {idCopy, "접속 주소 복사", 0},
 		{0, "", 0x800}, {idStart, "서버 시작", 0}, {idRestart, "서버 재시작", 0}, {idStop, "서버 중지", 0}, {idLogs, "서버 로그 보기", 0},
-		{0, "", 0x800}, {idCodexLogin, "서버용 Codex 로그인…", 0}, {idAIAccount, "AI 서비스 계정 설정…", 0}, {idFirewall, "방화벽·포트 설정…", 0},
+		{0, "", 0x800}, {idCLIBridge, bridgeText, 0}, {idCodexLogin, "서버용 Codex 로그인…", 0}, {idFirewall, "방화벽·포트 설정…", 0},
 		{0, "", 0x800}, {idExit, "트레이 닫기 (서버 유지)", 0},
 	}
 	for _, r := range rows {
@@ -223,6 +230,18 @@ func (a *trayUI) command(id uintptr) {
 	case idStatus:
 		showMessage(a.hwnd, statusDescription(a.state, a.origin), 0x40)
 		a.refresh()
+	case idCLIBridge:
+		exe := filepath.Join(a.program, "bin", "OnTechChat.Server.exe")
+		if _, e := os.Stat(exe); e != nil {
+			err = errors.New("설치된 관리 도구를 찾지 못했습니다. 설치 파일로 복구하세요.")
+		} else {
+			uid, uname := "", ""
+			if u, ue := user.Current(); ue == nil {
+				uid, uname = u.Uid, u.Username
+			}
+			arg := "--cli-bridge --user-sid " + syscall.EscapeArg(uid) + " --user-name " + syscall.EscapeArg(uname)
+			err = shellExecute(a.hwnd, "runas", exe, arg)
+		}
 	case idStart, idStop, idRestart, idLogs, idFirewall, idAIAccount, idCodexLogin:
 		arg := map[uintptr]string{idStart: "--start", idStop: "--stop", idRestart: "--restart", idLogs: "--logs", idFirewall: "--firewall", idAIAccount: "--ai-account", idCodexLogin: "--codex-login"}[id]
 		if id == idStop || id == idRestart {
@@ -359,6 +378,11 @@ func runTray(origin, program string, smoke *smokeResults) (err error) {
 	a.open = func(s string) error { return shellExecute(hwnd, "open", s, "") }
 	a.addIcon()
 	a.refresh()
+	if smoke == nil {
+		bridgeCtx, stopBridge := context.WithCancel(context.Background())
+		defer stopBridge()
+		startTrayCLIBridgeLoop(bridgeCtx, origin)
+	}
 	timer, _, e := user32.NewProc("SetTimer").Call(hwnd, 1, 5000, 0)
 	if timer == 0 {
 		return callError("SetTimer", e)

@@ -450,6 +450,22 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 			Conversation: conversation, Files: files, Programs: programs,
 			Results: results, Turn: turnNo, WorkDir: root,
 		})
+		if (planErr != nil || (len(turn.ToolCalls) == 0 && strings.TrimSpace(turn.Final) == "")) &&
+			q.Mode == "auto" && turnNo == 1 && len(results) == 0 && m.app.aiExecutor != nil &&
+			ctx.Err() == nil && canFallbackToDirectChat(planErr) {
+			directMsgs := make([]AIWireMessage, 0, len(conversation)+2)
+			if strings.TrimSpace(m.app.cfg.AI.SystemPrompt) != "" {
+				directMsgs = append(directMsgs, AIWireMessage{Role: "system", Content: m.app.cfg.AI.SystemPrompt})
+			}
+			directMsgs = append(directMsgs, conversation...)
+			directMsgs = append(directMsgs, AIWireMessage{Role: "user", Content: q.RequestText})
+			if res, directErr := m.app.aiExecutor.Execute(ctx, provider, model, q.Effort, directMsgs); directErr == nil && strings.TrimSpace(res.Content) != "" {
+				if err = m.finishSuccess(q, strings.TrimSpace(res.Content), media); err != nil {
+					m.finishError(q, AIExecutionError{Code: "AGENT_STORAGE_FAILED", Public: "작업 결과를 저장하지 못했습니다."})
+				}
+				return
+			}
+		}
 		if planErr != nil {
 			m.finishError(q, planErr)
 			return
@@ -493,6 +509,23 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 		files, _ = listWorkspace(root)
 	}
 	m.finishError(q, AIExecutionError{Code: "AGENT_TURN_LIMIT", Public: "AI 작업 단계 한도를 초과했습니다."})
+}
+
+func canFallbackToDirectChat(err error) bool {
+	if err == nil {
+		return true
+	}
+	var ae AIExecutionError
+	if !errors.As(err, &ae) {
+		return false
+	}
+	switch ae.Code {
+	case "AGENT_PLANNER_SCHEMA", "AGENT_PLANNER_EMPTY", "AGENT_PLANNER_INVALID",
+		"AGENT_EMPTY_FINAL", "AI_CLI_INCOMPLETE", "AI_EMPTY_RESPONSE", "AI_RESPONSE_INVALID":
+		return true
+	default:
+		return false
+	}
 }
 
 func (m *agentJobManager) checkPermission(q AgentJob) error {

@@ -710,7 +710,7 @@ func (a *App) testAISettings(w http.ResponseWriter, r *http.Request, u User) {
 	resolvedExecutable := ""
 	if isAutomaticAgentProvider(provider.Type) {
 		if found, ok := resolveAIConfigurationExecutable(provider); ok {
-			resolvedExecutable = found
+			resolvedExecutable = formatCLIBridgeExecutable(found)
 		}
 	}
 	runtimeReady, runtimeReason := aiProviderRuntimeState(provider)
