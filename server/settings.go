@@ -39,6 +39,7 @@ type EditableSettings struct {
 	SessionHours         int                    `json:"session_hours"`
 	AuthRetentionMinutes int                    `json:"auth_retention_minutes"`
 	MaxMessages          int                    `json:"max_messages"`
+	AutoUpdate           *AutoUpdateConfig      `json:"auto_update,omitempty"`
 	Mail                 MailSettings           `json:"mail"`
 	FCM                  FCMSettings            `json:"fcm"`
 	AI                   *AISettings    `json:"ai,omitempty"`
@@ -53,6 +54,7 @@ type settingsRequest struct {
 
 func settingsEditable(c Config) EditableSettings {
 	return EditableSettings{PublicURL: c.PublicURL, MaxFileBytes: c.MaxFileBytes, StorageQuotaBytes: c.StorageQuotaBytes, SessionHours: c.SessionHours, AuthRetentionMinutes: c.AuthRetentionMinutes, MaxMessages: c.MaxMessages,
+		AutoUpdate:    func() *AutoUpdateConfig { v := c.AutoUpdate; return &v }(),
 		Mail:          MailSettings{SubjectFilter: mailSubjectFilter(c.Mail), RecipientUsernames: mailRecipients(c.Mail), Enabled: c.Mail.Enabled, Username: c.Mail.Username, Account: c.Mail.Account, Host: c.Mail.Host, Folder: c.Mail.Folder, OwnerUsername: c.Mail.OwnerUsername, PollSeconds: c.Mail.PollSeconds, MaxAgeMinutes: c.Mail.MaxAgeMinutes, RequireDMARC: c.Mail.RequireDMARC, TrustedAuthservIDs: c.Mail.TrustedAuthservIDs, Rules: c.Mail.Rules},
 		FCM:  FCMSettings{Enabled: c.FCM.Enabled, ProjectID: c.FCM.ProjectID},
 		AI:   func() *AISettings { v := aiSettingsView(c.AI); return &v }()}
@@ -90,7 +92,7 @@ func (a *App) readSavedSettings() (Config, string, error) {
 func (a *App) settingsResult(c Config, revision string) map[string]any {
 	active, _ := configBytes(a.cfg)
 	saved, _ := configBytes(c)
-	return map[string]any{"auto_https": c.AutoHTTPS, "https_status": a.autoHTTPSStatus(), "settings": settingsEditable(c), "revision": revision, "pending_apply": string(active) != string(saved), "applying": a.applying, "config_path": c.configPath, "listen": a.cfg.Listen, "data_dir": a.cfg.DataDir, "has_mail_password": c.Mail.PasswordEncrypted != "", "has_fcm_key": c.FCM.ServiceAccountEncrypted != "", "migration_notice": c.MigrationNotice, "active_mail_enabled": a.cfg.Mail.Enabled, "active_fcm_enabled": a.cfg.FCM.Enabled, "version": version, "mail_status": a.mailStatusView(), "network": networkSettingsInfo(c), "active_network": networkSettingsInfo(a.cfg)}
+	return map[string]any{"auto_https": c.AutoHTTPS, "https_status": a.autoHTTPSStatus(), "auto_update_status": a.serverAutoUpdateStatusView(), "settings": settingsEditable(c), "revision": revision, "pending_apply": string(active) != string(saved), "applying": a.applying, "config_path": c.configPath, "listen": a.cfg.Listen, "data_dir": a.cfg.DataDir, "has_mail_password": c.Mail.PasswordEncrypted != "", "has_fcm_key": c.FCM.ServiceAccountEncrypted != "", "migration_notice": c.MigrationNotice, "active_mail_enabled": a.cfg.Mail.Enabled, "active_fcm_enabled": a.cfg.FCM.Enabled, "version": version, "mail_status": a.mailStatusView(), "network": networkSettingsInfo(c), "active_network": networkSettingsInfo(a.cfg)}
 }
 func (a *App) getSettings(w http.ResponseWriter, r *http.Request, u User) {
 	if !isSuperadmin(u) {
@@ -112,7 +114,16 @@ func (a *App) candidateSettings(c Config, in EditableSettings) (Config, error) {
 	c.StorageQuotaBytes = in.StorageQuotaBytes
 	c.SessionHours = in.SessionHours
 	c.AuthRetentionMinutes = in.AuthRetentionMinutes
+	c.AuthRetentionMigrated180 = true
 	c.MaxMessages = in.MaxMessages
+	if in.AutoUpdate != nil {
+		c.AutoUpdate.Enabled = in.AutoUpdate.Enabled
+		if in.AutoUpdate.CheckIntervalMinutes > 0 {
+			c.AutoUpdate.CheckIntervalMinutes = in.AutoUpdate.CheckIntervalMinutes
+		} else if c.AutoUpdate.CheckIntervalMinutes <= 0 {
+			c.AutoUpdate.CheckIntervalMinutes = 30
+		}
+	}
 	m := in.Mail
 	if len(m.Password) > 1024 || strings.ContainsAny(m.Password, "\r\n\x00") {
 		return c, bad("메일 비밀번호 형식을 확인하세요.")

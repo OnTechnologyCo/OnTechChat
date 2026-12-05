@@ -42,8 +42,9 @@ const (
 	idExit       = 109
 	idFirewall   = 110
 	idAIAccount  = 111
-	idCodexLogin = 112
-	idCLIBridge  = 113
+	idCodexLogin   = 112
+	idCLIBridge    = 113
+	idServerUpdate = 114
 )
 
 type point struct{ X, Y int32 }
@@ -181,7 +182,7 @@ func (a *trayUI) makeMenu() (uintptr, error) {
 	}{
 		{0, a.state.text() + " · v" + trayVersion, 2}, {idOpen, "채팅 화면 열기 (더블클릭)", 0}, {idSettings, "서버 설정 열기", 0}, {idCopy, "접속 주소 복사", 0},
 		{0, "", 0x800}, {idStart, "서버 시작", 0}, {idRestart, "서버 재시작", 0}, {idStop, "서버 중지", 0}, {idLogs, "서버 로그 보기", 0},
-		{0, "", 0x800}, {idCLIBridge, bridgeText, 0}, {idCodexLogin, "서버용 Codex 로그인…", 0}, {idFirewall, "방화벽·포트 설정…", 0},
+		{0, "", 0x800}, {idCLIBridge, bridgeText, 0}, {idCodexLogin, "서버용 Codex 로그인…", 0}, {idServerUpdate, "서버 업데이트 확인…", 0}, {idFirewall, "방화벽·포트 설정…", 0},
 		{0, "", 0x800}, {idExit, "트레이 닫기 (서버 유지)", 0},
 	}
 	for _, r := range rows {
@@ -242,8 +243,8 @@ func (a *trayUI) command(id uintptr) {
 			arg := "--cli-bridge --user-sid " + syscall.EscapeArg(uid) + " --user-name " + syscall.EscapeArg(uname)
 			err = shellExecute(a.hwnd, "runas", exe, arg)
 		}
-	case idStart, idStop, idRestart, idLogs, idFirewall, idAIAccount, idCodexLogin:
-		arg := map[uintptr]string{idStart: "--start", idStop: "--stop", idRestart: "--restart", idLogs: "--logs", idFirewall: "--firewall", idAIAccount: "--ai-account", idCodexLogin: "--codex-login"}[id]
+	case idStart, idStop, idRestart, idLogs, idFirewall, idAIAccount, idCodexLogin, idServerUpdate:
+		arg := map[uintptr]string{idStart: "--start", idStop: "--stop", idRestart: "--restart", idLogs: "--logs", idFirewall: "--firewall", idAIAccount: "--ai-account", idCodexLogin: "--codex-login", idServerUpdate: "--auto-update-now"}[id]
 		if id == idStop || id == idRestart {
 			verb := "중지"
 			if id == idRestart {
@@ -395,7 +396,7 @@ func runTray(origin, program string, smoke *smokeResults) (err error) {
 			return e
 		}
 		count, _, _ := user32.NewProc("GetMenuItemCount").Call(menu)
-		smoke.MenuBuilt = count == 15
+		smoke.MenuBuilt = count == 16
 		user32.NewProc("DestroyMenu").Call(menu)
 		a.deleteIcon()
 		windowProc(hwnd, uint32(taskbar), 0, 0)

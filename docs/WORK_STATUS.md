@@ -1,3 +1,24 @@
+# 완료 — 2026-12-05 온테크 AI 에이전트 도구 확장 · PC 서버 GitHub 자동 업데이트 · 인증함 보관 3시간 연장 (v1.15.54)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.54` / 트레이 `1.15.54` / Android `1.8.15` (`versionCode 195`).
+- **1) 온테크 AI 에이전트 도구 확장** (`server/agent_bot_tools.go`, `server/agent_pcinfo_windows.go`, `server/agent_planner.go`, `server/agent_jobs.go`):
+  - `chat.list_friends`: 활성 친구 목록(아이디·표시 이름·접속 상태·상태 메시지·위치 공유 허용 여부) 조회.
+  - `chat.list_rooms` / `chat.read_messages`: 요청자가 참여 중인 대화방 목록 및 최근 메시지(최대 30건, 삭제·만료·인증 메시지 제외, 본인 삭제 경계 준수) 조회.
+  - `chat.send_message`: 사용자의 명시적 요청 시 친구(1:1 대화방 자동 열기) 또는 참여 중인 그룹 채팅방으로 메시지 직접 전송(실시간 SSE/푸시 알림 및 감사 로그 기록).
+  - `location.check_user`: 위치 공유를 허용한 친구(또는 본인)의 최근 1~48시간 공유 위치 확인(기존 `historyGrantActive` + `grantAllowsRequester` 권한 검증 동일 적용, 관리자 우회 불가).
+  - `web.fetch`: 공개 `http`/`https` 웹페이지·API 조회(루프백·사설망·링크로컬·CGNAT·리디렉션 SSRF 차단, HTML 본문 추출).
+  - `pc.system_info`: 관리자 전용 읽기 전용 서버 PC 상태(호스트명·CPU·메모리·디스크·접속자·HTTPS·트레이 브리지 상태) 조회. 기존 작업공간(`workspace.*`/`build.run`/`program.run`)·등록 프로그램(`host_program.action`) 도구 유지.
+- **2) PC 서버 GitHub 자동 업데이트** (`installer/auto_update_windows.go`, `installer/main_windows.go`, `server/server_auto_update.go`, `server/web/settings.js`, `tray/main_windows.go`):
+  - 설치/업데이트 시 `SYSTEM` 권한 Windows 예약 작업(`OnTechChatServerAutoUpdate`, 30분 주기)을 자동 등록하고 제거 시 함께 정리.
+  - `--auto-update-check`가 GitHub 정식 최신 릴리스(`OnTechnologyCo/OnTechChat`)를 확인해 더 높은 SemVer 버전이 있으면 `OnTechChat-Server-Setup-v<ver>-x64.exe`와 `SHA256SUMS.txt`를 다운로드 → SHA-256 상수시간 비교 + PE 헤더 검증 후 무인 설치(`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`) 수행(기존 설정·데이터·인증서 보존).
+  - 서버 설정 → 일반에서 자동 업데이트 켜기/끄기 및 `서버 업데이트 지금 확인`(`GET/POST /api/settings/server-update`), 트레이 우클릭 메뉴 `서버 업데이트 확인…`(`--auto-update-now`) 제공. (Android 앱은 기존과 동일하게 Play 스토어 전용 유지.)
+- **3) 인증함 인증 메시지 보관 시간 3시간(180분) 연장** (`server/config.go`, `server/settings_storage.go`, `server/web/settings.js`, `server/web/app.js`):
+  - 기본값 `auth_retention_minutes` 및 `mail.max_age_minutes`를 `15분 → 180분(3시간)`으로 변경하고 허용 범위를 `1~1440분(24시간)`으로 확장.
+  - 기존 15분 기본값을 사용 중이던 서버 설정은 시작/업데이트 시 1회 자동 `180분`으로 상향(관리자가 별도 설정한 값은 보존). 웹 UI 남은 시간 표시도 `시간/분/초` 형식으로 개선.
+- **검증 및 배포 파일** (실제 운영 PC 설치 후 예약 작업·자동 업데이트·AI 에이전트 대화 확인 필요):
+  - `server` 테스트(`TestAgentBotToolsChatLocationWebAndPCInfo`, `TestAuthRetention3HoursAndAutoUpdateSemVer`, Antigravity/Agent/Settings 테스트 전체 통과), `tray` 전체 테스트(`1.843s`), `installer` 테스트(`TestInstallerAutoUpdateHelpers` 포함 전체 통과), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.54` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.54-x64.exe`: SHA256 `ff108b507a12b6f8590eefea9c5530a1f1064aa673502e021dc817dd664ab314`.
+
 # 완료 — 2026-12-05 Antigravity CLI AI 대화 실패(Gemini 빈 문자열 enum 스키마 400 거부) 수정 (v1.15.53)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.53` / 트레이 `1.15.53` / Android `1.8.15` (`versionCode 195`).

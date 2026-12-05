@@ -628,31 +628,51 @@ func (m *agentJobManager) saveToolResult(jobID string, call AgentToolCall, resul
 func validateAgentToolCall(call AgentToolCall) error {
 	switch call.Name {
 	case "workspace.list":
-		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" {
+		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 {
 			return bad("workspace.list 인자가 올바르지 않습니다.")
 		}
 	case "workspace.read":
-		if call.Path == "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" {
+		if call.Path == "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 {
 			return bad("workspace.read 인자가 올바르지 않습니다.")
 		}
 	case "workspace.write":
-		if call.Path == "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" {
+		if call.Path == "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 {
 			return bad("workspace.write 인자가 올바르지 않습니다.")
 		}
 		if managedAgentPolicyPath(call.Path) {
 			return forbidden()
 		}
 	case "build.run":
-		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.ProgramID != "" || call.Action != "" {
+		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 {
 			return bad("build.run 인자가 올바르지 않습니다.")
 		}
 	case "program.run":
-		if call.Path == "" || call.Content != "" || call.Output != "" || call.ProgramID != "" || call.Action != "" || !validProgramArgs(call.Args) {
+		if call.Path == "" || call.Content != "" || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 || !validProgramArgs(call.Args) {
 			return bad("program.run 인자가 올바르지 않습니다.")
 		}
 	case "host_program.action":
-		if call.ProgramID == "" || call.Action == "" || call.Path != "" || call.Content != "" || call.Output != "" || len(call.Args) != 0 {
+		if call.ProgramID == "" || call.Action == "" || call.Path != "" || call.Content != "" || call.Output != "" || len(call.Args) != 0 || call.Target != "" || call.Hours != 0 || call.Limit != 0 {
 			return bad("host_program.action 인자가 올바르지 않습니다.")
+		}
+	case "chat.list_friends", "chat.list_rooms", "pc.system_info":
+		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 {
+			return bad(call.Name + " 인자가 올바르지 않습니다.")
+		}
+	case "chat.read_messages":
+		if strings.TrimSpace(call.Target) == "" || call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Hours != 0 || call.Limit < 0 || call.Limit > 30 {
+			return bad("chat.read_messages 인자가 올바르지 않습니다.")
+		}
+	case "chat.send_message":
+		if strings.TrimSpace(call.Target) == "" || strings.TrimSpace(call.Content) == "" || call.Path != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Hours != 0 || call.Limit != 0 {
+			return bad("chat.send_message 인자가 올바르지 않습니다.")
+		}
+	case "location.check_user":
+		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Hours < 0 || call.Hours > 48 || call.Limit != 0 {
+			return bad("location.check_user 인자가 올바르지 않습니다.")
+		}
+	case "web.fetch":
+		if strings.TrimSpace(call.Target) == "" || call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Hours != 0 || call.Limit != 0 {
+			return bad("web.fetch 인자가 올바르지 않습니다.")
 		}
 	default:
 		return bad("허용되지 않은 도구입니다.")
@@ -669,6 +689,28 @@ func (m *agentJobManager) executeTool(ctx context.Context, q AgentJob, project A
 	}
 	if err := validateAgentToolCall(call); err != nil {
 		return failResult(publicAgentError(err))
+	}
+	switch call.Name {
+	case "chat.list_friends":
+		r := m.toolChatListFriends(q)
+		r.ID = call.ID
+		return r
+	case "chat.list_rooms":
+		r := m.toolChatListRooms(q)
+		r.ID = call.ID
+		return r
+	case "chat.read_messages":
+		return m.toolChatReadMessages(q, call)
+	case "chat.send_message":
+		return m.toolChatSendMessage(q, call)
+	case "location.check_user":
+		return m.toolLocationCheckUser(q, call)
+	case "web.fetch":
+		return m.toolWebFetch(ctx, call)
+	case "pc.system_info":
+		r := m.toolPCSystemInfo(q)
+		r.ID = call.ID
+		return r
 	}
 	root, err := m.app.projectRoot(project)
 	if err != nil {

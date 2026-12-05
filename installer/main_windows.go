@@ -365,6 +365,10 @@ func install(p paths) (err error) {
 	if err = registerTray(p); err != nil {
 		return err
 	}
+	stageName = "PC 서버 자동 업데이트 예약 작업 등록"
+	if err = registerAutoUpdateTask(p); err != nil {
+		fmt.Fprintln(os.Stderr, "자동 업데이트 예약 작업 등록 건너뜀:", err)
+	}
 	// Only remove retired app binaries inside an ownership-verified installation.
 	for _, old := range []string{filepath.Join(p.program, "Maintenance.exe"), filepath.Join(p.program, "bin", "OnTechChat.Tray.exe")} {
 		if err = denyReparse(old); err != nil {
@@ -392,7 +396,9 @@ func uninstall(p paths, purgeData bool) error {
 	return runRemoval(purgeData, removalSteps{
 		firewall:  func() error { return firewallAction(p, "remove") },
 		protocol:  unregisterFirewallProtocol,
-		startup:   unregisterTray,
+		startup: func() error {
+			return errors.Join(unregisterTray(), unregisterAutoUpdateTask())
+		},
 		shortcuts: func() error { return removeShortcuts(p) },
 		stop:      func() error { return stopInstallationRuntime(p) },
 		service: func() error {
@@ -509,6 +515,8 @@ func main() {
 	aiAccount := flag.Bool("ai-account", false, "open Windows service logon account settings")
 	codexLogin := flag.Bool("codex-login", false, "sign in to server-owned Codex home")
 	cliBridge := flag.Bool("cli-bridge", false, "enable or disable local desktop CLI bridge")
+	autoUpdateCheck := flag.Bool("auto-update-check", false, "silently check and apply newer GitHub server release")
+	autoUpdateNow := flag.Bool("auto-update-now", false, "interactively check and apply newer GitHub server release")
 	bridgeUserSID := flag.String("user-sid", "", "approved desktop user SID for local CLI bridge")
 	bridgeUserName := flag.String("user-name", "", "approved desktop username for local CLI bridge")
 	protocol := flag.String("protocol", "", "validated local firewall settings URI only")
@@ -572,6 +580,12 @@ func main() {
 		if *httpsFirewall {
 			args = []string{"--https-firewall"}
 		}
+		if *autoUpdateCheck {
+			args = []string{"--auto-update-check"}
+		}
+		if *autoUpdateNow {
+			args = []string{"--auto-update-now"}
+		}
 		if err := elevateSelf(args); err != nil {
 			message(err.Error(), 0x10)
 		}
@@ -593,6 +607,12 @@ func main() {
 			message(err.Error(), 0x10)
 			return
 		}
+	}
+	if *autoUpdateCheck || *autoUpdateNow {
+		if e := runServerAutoUpdate(*autoUpdateNow); e != nil && !*autoUpdateNow {
+			fmt.Fprintln(os.Stderr, "auto-update:", e)
+		}
+		return
 	}
 	if *firewall || *httpsFirewall {
 		p, e := installPaths()

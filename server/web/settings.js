@@ -55,8 +55,19 @@ async function showSettings(initialTab = 'general') {
  n = input(commonGrid, 'quota', '전체 첨부 저장량 (GiB)', 'number', s.storage_quota_bytes / 1073741824); n.min = '0.01'; n.step = '0.01';
  n = input(commonGrid, 'session', '로그인 유지', 'number', s.session_hours); n.hidden = true; n.closest('label').hidden = true;
   commonGrid.append(el('p', 'settings-session-note', '직접 로그아웃하기 전까지 로그인을 유지합니다. 비밀번호 변경·계정 사용 중지 시 로그인 권한이 해제됩니다.'));
- n = input(commonGrid, 'retention', '수신 메일 보관 (분)', 'number', s.auth_retention_minutes, '새로 전달한 메일의 서버 보관 시간입니다.'); n.min = '1'; n.max = '60';
+ n = input(commonGrid, 'retention', '수신 메일 보관 (분)', 'number', s.auth_retention_minutes, '새로 전달한 인증 메일의 서버 보관 시간입니다. (기본 180분 = 3시간)'); n.min = '1'; n.max = '1440';
  n = input(commonGrid, 'messages', '최대 메시지 수', 'number', s.max_messages); n.min = '100'; n.max = '100000';
+ const auState = s.auto_update || { enabled: true, check_interval_minutes: 30 };
+ check(general, 'auto-update-enabled', 'PC 서버 GitHub 자동 업데이트', auState.enabled !== false, 'GitHub 정식 릴리스에 새 서버 버전이 있으면 SHA-256 검증 후 자동으로 다운로드·업데이트합니다. (30분 주기)');
+ const auStatusEl = el('p', 'settings-session-note', (snapshot.auto_update_status && snapshot.auto_update_status.message) || '');
+ const auActions = el('div', 'row');
+ auActions.append(action('서버 업데이트 지금 확인', async () => {
+  auStatusEl.textContent = 'GitHub 최신 서버 버전을 확인하는 중…';
+  const r = await api('/api/settings/server-update/check', { method: 'POST', body: '{}' });
+  auStatusEl.textContent = r.message || ('현재 v' + (r.current_version || snapshot.version));
+  toast(r.update_available ? ('새 서버 버전 v' + r.latest_version + ' 확인됨') : '현재 최신 서버 버전입니다.');
+ }, 'secondary'));
+ general.append(auActions, auStatusEl);
  general.append(action('사용자 관리 · 추가', async () => { closeSettings(); await showAdmin(); }, 'secondary'));
  general.append(el('p', 'settings-session-note', '로그인 비밀번호 자체 변경은 「계정」 메뉴에서 합니다. 설정 저장에는 비밀번호를 다시 묻지 않습니다.'));
 
@@ -193,7 +204,7 @@ async function showSettings(initialTab = 'general') {
  if(!enabledUsers.length)recipientsBox.append(el('p','settings-warning','수신할 사용자를 서버 관리에서 먼저 추가하세요.'));
  const mailTiming=details(mail,'확인 간격·수동 검사 범위'),mailTimingGrid=el('div','settings-grid');mailTiming.append(mailTimingGrid);
  let mailNum=input(mailTimingGrid,'mail-poll','자동 확인 간격 (초)','number',s.mail.poll_seconds||15);mailNum.min='5';mailNum.max='3600';
- mailNum=input(mailTimingGrid,'mail-age','수동 검사: 최근 몇 분','number',s.mail.max_age_minutes||15,'최근 50개 후보 중 이 범위에 해당하는 메일을 다시 확인합니다.');mailNum.min='1';mailNum.max='60';
+ mailNum=input(mailTimingGrid,'mail-age','수동 검사: 최근 몇 분','number',s.mail.max_age_minutes||180,'최근 50개 후보 중 이 범위에 해당하는 메일을 다시 확인합니다.');mailNum.min='1';mailNum.max='1440';
  const mailLive=el('p','settings-session-note');mailLive.id='mail-live-status';mail.append(mailLive);
  function renderMailStatus(status){mailLive.textContent='실행 서버 '+snapshot.version+' · 자동 전달 '+(status?.enabled?'켜짐':'꺼짐')+' · '+(status?.checked_at?new Date(status.checked_at*1000).toLocaleTimeString()+' / '+status.state:'아직 수집 실행 기록 없음')+(snapshot.pending_apply?' · 저장한 설정이 아직 적용되지 않았습니다.':'');}
  renderMailStatus(snapshot.mail_status);
@@ -303,7 +314,7 @@ async function showSettings(initialTab = 'general') {
   if (keyReading) throw new Error('키 파일을 읽는 중입니다. 잠시 후 저장하세요.');
   const recipients = [...new Set(recipientChecks.filter(c => c.node.checked).map(c => c.name))].filter(Boolean);
   const m={enabled:refs['mail-enabled'].checked,username:refs['mail-user'].value,password:refs['mail-password'].value,host:'imap.naver.com:993',folder:refs['mail-folder'].value,account:s.mail.account||'naver-main',recipient_usernames:recipients,subject_filter:refs['mail-subject-filter'].value.trim(),poll_seconds:Number(refs['mail-poll'].value),max_age_minutes:Number(refs['mail-age'].value)};
-  return {revision:snapshot.revision, settings:{public_url:refs['public-url'].value, max_file_bytes:Math.round(Number(refs['max-file'].value)*1048576), storage_quota_bytes:Math.round(Number(refs.quota.value)*1073741824), session_hours:Number(refs.session.value), auth_retention_minutes:Number(refs.retention.value), max_messages:Number(refs.messages.value), mail:m, fcm:{enabled:refs['fcm-enabled'].checked, project_id:refs['fcm-project'].value, service_account_json:serviceAccountJSON, clear_key:refs['fcm-clear'].checked}, ai:collectAI()}};
+  return {revision:snapshot.revision, settings:{public_url:refs['public-url'].value, max_file_bytes:Math.round(Number(refs['max-file'].value)*1048576), storage_quota_bytes:Math.round(Number(refs.quota.value)*1073741824), session_hours:Number(refs.session.value), auth_retention_minutes:Number(refs.retention.value), max_messages:Number(refs.messages.value), auto_update:{enabled:refs['auto-update-enabled'].checked, check_interval_minutes:30}, mail:m, fcm:{enabled:refs['fcm-enabled'].checked, project_id:refs['fcm-project'].value, service_account_json:serviceAccountJSON, clear_key:refs['fcm-clear'].checked}, ai:collectAI()}};
  }
  async function performSave(doApply) {
   busy(true); setError('');

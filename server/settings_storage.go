@@ -171,8 +171,30 @@ func persistConfiguration(c Config, expected string) (string, error) {
 // 구 버전 파일/환경변수 참조 및 제거된 설정 키는 시작 시 한 번만 정리합니다.
 func migrateConfiguration(c Config, s *Store) (Config, error) {
 	legacy := c.Mail.LegacyINI != "" || c.Mail.UsernameEnv != "" || c.Mail.PasswordEnv != "" || c.FCM.CredentialsFile != "" || len(c.LegacyRemoteControl) > 0
-	if !legacy {
+	retentionUpgrade := !c.AuthRetentionMigrated180 && (c.AuthRetentionMinutes == 15 || c.Mail.MaxAgeMinutes == 15)
+	if !legacy && !retentionUpgrade {
 		return c, nil
+	}
+	if retentionUpgrade {
+		if c.AuthRetentionMinutes == 15 {
+			c.AuthRetentionMinutes = 180
+		}
+		if c.Mail.MaxAgeMinutes == 15 {
+			c.Mail.MaxAgeMinutes = 180
+		}
+		c.AuthRetentionMigrated180 = true
+		if !legacy {
+			if c.configPath != "" {
+				raw, e := boundedFile(c.configPath, 256<<10)
+				if e != nil {
+					return c, e
+				}
+				if _, e := persistConfiguration(c, digest(string(raw))); e != nil {
+					return c, e
+				}
+			}
+			return c, nil
+		}
 	}
 	notices := []string{"기존 설정을 JSON으로 정리했습니다."}
 	if c.Mail.PasswordEncrypted == "" {

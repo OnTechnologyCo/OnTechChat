@@ -12,7 +12,12 @@ import (
 	"strings"
 )
 
-const version = "1.15.53"
+const version = "1.15.54"
+
+type AutoUpdateConfig struct {
+	Enabled              bool `json:"enabled"`
+	CheckIntervalMinutes int  `json:"check_interval_minutes,omitempty"`
+}
 
 type AutoHTTPSConfig struct {
 	Enabled     bool   `json:"enabled"`
@@ -31,12 +36,14 @@ type Config struct {
 	DataDir              string              `json:"data_dir"`
 	TLSCert              string              `json:"tls_cert"`
 	TLSKey               string              `json:"tls_key"`
-	AutoHTTPS            AutoHTTPSConfig     `json:"auto_https,omitempty"`
-	MaxFileBytes         int64               `json:"max_file_bytes"`
-	StorageQuotaBytes    int64               `json:"storage_quota_bytes"`
-	SessionHours         int                 `json:"session_hours"`
-	AuthRetentionMinutes int                 `json:"auth_retention_minutes"`
-	MaxMessages          int                 `json:"max_messages"`
+	AutoHTTPS                AutoHTTPSConfig     `json:"auto_https,omitempty"`
+	AutoUpdate               AutoUpdateConfig    `json:"auto_update,omitempty"`
+	MaxFileBytes             int64               `json:"max_file_bytes"`
+	StorageQuotaBytes        int64               `json:"storage_quota_bytes"`
+	SessionHours             int                 `json:"session_hours"`
+	AuthRetentionMinutes     int                 `json:"auth_retention_minutes"`
+	AuthRetentionMigrated180 bool                `json:"auth_retention_180_migrated,omitempty"`
+	MaxMessages              int                 `json:"max_messages"`
 	Mail                 MailConfig          `json:"mail"`
 	FCM                  FCMConfig           `json:"fcm"`
 	AI                   AIConfig        `json:"ai,omitempty"`
@@ -88,8 +95,8 @@ var clientIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{8,100}$`)
 var fileIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 func defaults() Config {
-	return Config{SchemaVersion: 2, Listen: "127.0.0.1:8787", DataDir: "private", MaxFileBytes: 25 << 20, StorageQuotaBytes: 5 << 30, SessionHours: 168, AuthRetentionMinutes: 15, MaxMessages: 20000, AI: defaultAIConfig(), Agent: defaultAgentConfig(),
-		Mail: MailConfig{Preset: "custom", Account: "naver-main", Host: "imap.naver.com:993", Folder: "INBOX", OwnerUsername: "admin", PollSeconds: 15, MaxAgeMinutes: 15, RequireDMARC: false, TrustedAuthservIDs: []string{}, Rules: riotMailRules()}}
+	return Config{SchemaVersion: 2, Listen: "127.0.0.1:8787", DataDir: "private", AutoUpdate: AutoUpdateConfig{Enabled: true, CheckIntervalMinutes: 30}, MaxFileBytes: 25 << 20, StorageQuotaBytes: 5 << 30, SessionHours: 168, AuthRetentionMinutes: 180, MaxMessages: 20000, AI: defaultAIConfig(), Agent: defaultAgentConfig(),
+		Mail: MailConfig{Preset: "custom", Account: "naver-main", Host: "imap.naver.com:993", Folder: "INBOX", OwnerUsername: "admin", PollSeconds: 15, MaxAgeMinutes: 180, RequireDMARC: false, TrustedAuthservIDs: []string{}, Rules: riotMailRules()}}
 }
 func loadConfig(path string) (Config, error) {
 	raw, e := boundedFile(path, 256<<10)
@@ -176,10 +183,13 @@ func (c Config) validate() error {
 			return errors.New("public_url must be an HTTPS origin without a path")
 		}
 	}
-	if c.DataDir == "" || c.MaxFileBytes < 1024 || c.MaxFileBytes > 100<<20 || c.StorageQuotaBytes < c.MaxFileBytes || c.SessionHours < 1 || c.SessionHours > 720 || c.AuthRetentionMinutes < 1 || c.AuthRetentionMinutes > 60 || c.MaxMessages < 100 || c.MaxMessages > 100000 {
+	if c.DataDir == "" || c.MaxFileBytes < 1024 || c.MaxFileBytes > 100<<20 || c.StorageQuotaBytes < c.MaxFileBytes || c.SessionHours < 1 || c.SessionHours > 720 || c.AuthRetentionMinutes < 1 || c.AuthRetentionMinutes > 1440 || c.MaxMessages < 100 || c.MaxMessages > 100000 {
 		return errors.New("invalid server limits")
 	}
-	if c.Mail.PollSeconds < 5 || c.Mail.PollSeconds > 3600 || c.Mail.MaxAgeMinutes < 1 || c.Mail.MaxAgeMinutes > 60 {
+	if c.AutoUpdate.CheckIntervalMinutes != 0 && (c.AutoUpdate.CheckIntervalMinutes < 10 || c.AutoUpdate.CheckIntervalMinutes > 1440) {
+		return errors.New("invalid auto_update interval")
+	}
+	if c.Mail.PollSeconds < 5 || c.Mail.PollSeconds > 3600 || c.Mail.MaxAgeMinutes < 1 || c.Mail.MaxAgeMinutes > 1440 {
 		return errors.New("invalid mail timing")
 	}
 	if e := validateMailSubjectFilters(c.Mail, c.Mail.Enabled); e != nil {

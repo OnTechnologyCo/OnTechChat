@@ -52,6 +52,7 @@ type App struct {
 	agentPlanner     AgentPlanner
 	agentRunner      AgentRunner
 	hostPrograms     *hostProgramController
+	updateMon        serverUpdateMonitor
 }
 type Hub struct {
 	mu   sync.Mutex
@@ -456,6 +457,8 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/settings/https", auth(a.getAutoHTTPS))
 	mux.HandleFunc("POST /api/settings/https", auth(a.saveAutoHTTPS))
 	mux.HandleFunc("POST /api/settings/https/check", auth(a.checkAutoHTTPS))
+	mux.HandleFunc("GET /api/settings/server-update", auth(a.getServerAutoUpdate))
+	mux.HandleFunc("POST /api/settings/server-update/check", auth(a.checkServerAutoUpdate))
 	mux.HandleFunc("GET /api/settings", auth(a.getSettings))
 	mux.HandleFunc("POST /api/settings", auth(a.saveSettings))
 	mux.HandleFunc("POST /api/settings/test-mail", auth(a.testMailSettings))
