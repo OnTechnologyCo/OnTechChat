@@ -66,7 +66,7 @@ func TestProfilePresenceAndAIProfileAvatar(t *testing.T) {
 		t.Fatalf("expected offline after SSE close, got %s", b)
 	}
 
-	// 2. Manual AI profile avatar & status message (strictly per-user isolated)
+	// 2. Single shared OnTech AI avatar & status message (identical across ALL users!)
 	var jpgBuf bytes.Buffer
 	small := image.NewRGBA(image.Rect(0, 0, 64, 64))
 	small.Set(10, 10, color.RGBA{R: 37, G: 99, B: 235, A: 255})
@@ -82,14 +82,31 @@ func TestProfilePresenceAndAIProfileAvatar(t *testing.T) {
 	if res["avatar_revision"] == "" || res["status_message"] != "언제든 물어보세요" {
 		t.Fatalf("unexpected ai profile response: %s", b)
 	}
-	// Bob can fetch his AI avatar; Alice still gets 404 (per-user isolation)
-	status, b, h := request(t, s, bt, "GET", "/api/ai/avatar", nil)
-	expectStatus(t, status, 200, b)
-	if h.Get("Content-Type") != "image/jpeg" || len(b) == 0 {
+	// Both Bob AND Admin see the exact same single OnTech AI avatar & status message
+	status, bobImg, h := request(t, s, bt, "GET", "/api/ai/avatar", nil)
+	expectStatus(t, status, 200, bobImg)
+	if h.Get("Content-Type") != "image/jpeg" || len(bobImg) == 0 {
 		t.Fatalf("unexpected ai avatar payload")
 	}
-	status, b, _ = request(t, s, at, "GET", "/api/ai/avatar", nil)
-	expectStatus(t, status, 404, b)
+	status, adminImg, _ := request(t, s, at, "GET", "/api/ai/avatar", nil)
+	expectStatus(t, status, 200, adminImg)
+	if !bytes.Equal(bobImg, adminImg) {
+		t.Fatal("all users must see the exact same single OnTech AI avatar")
+	}
+	status, bobFriendsRaw, _ := request(t, s, bt, "GET", "/api/ai/friends", nil)
+	expectStatus(t, status, 200, bobFriendsRaw)
+	status, adminFriendsRaw, _ := request(t, s, at, "GET", "/api/ai/friends", nil)
+	expectStatus(t, status, 200, adminFriendsRaw)
+	var bobFriends, adminFriends []map[string]any
+	_ = json.Unmarshal(bobFriendsRaw, &bobFriends)
+	_ = json.Unmarshal(adminFriendsRaw, &adminFriends)
+	if len(bobFriends) != 1 || len(adminFriends) != 1 ||
+		bobFriends[0]["avatar_revision"] != adminFriends[0]["avatar_revision"] ||
+		bobFriends[0]["status_message"] != adminFriends[0]["status_message"] ||
+		bobFriends[0]["mood"] != adminFriends[0]["mood"] ||
+		bobFriends[0]["presence"] != adminFriends[0]["presence"] {
+		t.Fatalf("all users must see identical OnTech AI identity/mood/status: bob=%+v admin=%+v", bobFriends, adminFriends)
+	}
 
 	// 3. AI self-change avatar with large non-square generated PNG -> auto center-cropped 160x160 JPEG
 	var largePNG bytes.Buffer
@@ -117,11 +134,11 @@ func TestProfilePresenceAndAIProfileAvatar(t *testing.T) {
 		if !applyAIAvatarChange(st, aliceID, "apply_generated", media) {
 			t.Fatal("applyAIAvatarChange(apply_generated) returned false")
 		}
-		u := st.Users[aliceID]
-		if u.AIAvatarRevision == "" || u.AIAvatarImage == "" {
-			t.Fatal("AI avatar not persisted")
+		prof := st.AIProfiles[defaultAIProfileID]
+		if prof.AvatarRevision == "" || prof.AvatarImage == "" {
+			t.Fatal("shared AI avatar not persisted")
 		}
-		raw, err := base64.StdEncoding.DecodeString(u.AIAvatarImage)
+		raw, err := base64.StdEncoding.DecodeString(prof.AvatarImage)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -132,8 +149,8 @@ func TestProfilePresenceAndAIProfileAvatar(t *testing.T) {
 		if !applyAIAvatarChange(st, aliceID, "reset", nil) {
 			t.Fatal("applyAIAvatarChange(reset) returned false")
 		}
-		if st.Users[aliceID].AIAvatarRevision != "" || st.Users[aliceID].AIAvatarImage != "" {
-			t.Fatal("AI avatar not reset")
+		if st.AIProfiles[defaultAIProfileID].AvatarRevision != "" || st.AIProfiles[defaultAIProfileID].AvatarImage != "" {
+			t.Fatal("shared AI avatar not reset")
 		}
 		return nil
 	})
@@ -196,6 +213,16 @@ func TestProfilePresenceAndAIProfileAvatar(t *testing.T) {
 		if len(aliceSnap.IdentityNotes) != 1 || len(aliceSnap.UserMemories) != 0 {
 			t.Fatalf("cross-user memory leak detected: %+v", aliceSnap)
 		}
+		// Multi-user concurrent jobs set busy mood & WasBusyDelay for the later user
+		tsNow := now()
+		st.AgentJobs["busy-job-1"] = AgentJob{ID: "busy-job-1", OwnerID: bobID, Status: agentRunning, CreatedAt: tsNow - 8, StartedAt: tsNow - 8}
+		st.AgentJobs["busy-job-2"] = AgentJob{ID: "busy-job-2", OwnerID: aliceID, Status: agentPlanning, CreatedAt: tsNow - 5, StartedAt: tsNow}
+		busySnap := buildAgentPersonaSnapshotForJob(st, st.AgentJobs["busy-job-2"])
+		if !busySnap.WasBusyDelay || busySnap.ActiveJobsCount < 2 || busySnap.OtherUsersActive < 1 || busySnap.QueuedWaitSeconds < 5 || busySnap.Mood != "busy" {
+			t.Fatalf("expected busy multi-user snapshot, got %+v", busySnap)
+		}
+		delete(st.AgentJobs, "busy-job-1")
+		delete(st.AgentJobs, "busy-job-2")
 		// After 4 hours idle, effective mood naturally drifts to bored
 		mood, _, _, dot := resolveEffectiveAIMood(st, p, true, p.LastInteractionAt+4*3600)
 		if mood != "bored" || dot != "away" {

@@ -135,9 +135,6 @@ func (a *App) aiFriends(w http.ResponseWriter, r *http.Request, u User) {
 			mood, moodLabel, liveStatus, aiPresence := resolveEffectiveAIMood(st, profile, available, now())
 			_, effectiveRev := resolveEffectiveAIAvatar(owner, profile)
 			desc := liveStatus
-			if strings.TrimSpace(owner.AIStatusMessage) != "" {
-				desc = owner.AIStatusMessage
-			}
 			if desc == "" {
 				desc = profile.Description
 			}
@@ -148,7 +145,7 @@ func (a *App) aiFriends(w http.ResponseWriter, r *http.Request, u User) {
 			out = append(out, map[string]any{
 				"id": profile.ID, "name": profile.Name, "avatar": profile.Avatar,
 				"avatar_revision":           effectiveRev,
-				"status_message":            owner.AIStatusMessage,
+				"status_message":            profile.StatusMessage,
 				"live_status_message":       liveStatus,
 				"mood":                      mood,
 				"mood_label":                moodLabel,
@@ -358,43 +355,40 @@ func (a *App) updateAIProfile(w http.ResponseWriter, r *http.Request, u User) {
 		}
 	}
 	var rev, savedStatus string
-	var autoAllowed, sharedChanged bool
+	var autoAllowed bool
 	ts := now()
 	e := a.store.update(func(st *State) error {
 		v, ok := st.Users[u.ID]
 		if !ok || v.Disabled {
 			return forbidden()
 		}
-		profile := st.AIProfiles[defaultAIProfileID]
+		profile, pok := st.AIProfiles[defaultAIProfileID]
+		if !pok {
+			ensureDefaultAIProfile(st)
+			profile = st.AIProfiles[defaultAIProfileID]
+		}
+		// 온테크 AI는 1명이므로 아바타·상태메시지·감정은 모든 사용자에게 동일한 단일 프로필에 저장합니다.
 		if in.AvatarImage != nil {
-			v.AIAvatarImage = img
-			v.AIAvatarRevision = ""
-			v.AIAvatarUpdatedAt = ts
+			profile.AvatarImage = img
+			profile.AvatarRevision = ""
+			profile.AvatarUpdatedAt = ts
 			if img != "" {
-				v.AIAvatarRevision = digest(img)[:16]
-			} else if isSuperadmin(u) && profile.AvatarImage != "" {
-				profile.AvatarImage = ""
-				profile.AvatarRevision = ""
-				profile.AvatarUpdatedAt = ts
-				sharedChanged = true
+				profile.AvatarRevision = digest(img)[:16]
 			}
 		}
 		if in.StatusMessage != nil {
-			v.AIStatusMessage = statusMsg
+			profile.StatusMessage = statusMsg
+			profile.MoodUpdatedAt = ts
 		}
 		if in.AutonomousAvatarAllowed != nil {
 			if !isSuperadmin(u) {
 				return forbidden()
 			}
 			profile.AutonomousAvatarOff = !*in.AutonomousAvatarAllowed
-			sharedChanged = true
 		}
-		st.Users[u.ID] = v
-		if sharedChanged {
-			st.AIProfiles[defaultAIProfileID] = profile
-		}
+		st.AIProfiles[defaultAIProfileID] = profile
 		_, rev = resolveEffectiveAIAvatar(v, profile)
-		savedStatus = v.AIStatusMessage
+		savedStatus = profile.StatusMessage
 		autoAllowed = !profile.AutonomousAvatarOff
 		return nil
 	})
@@ -402,11 +396,7 @@ func (a *App) updateAIProfile(w http.ResponseWriter, r *http.Request, u User) {
 		fail(w, e)
 		return
 	}
-	if sharedChanged {
-		a.directoryChanged()
-	} else {
-		a.hub.publish([]string{u.ID}, "")
-	}
+	a.directoryChanged()
 	respond(w, 200, map[string]any{
 		"avatar_revision":           rev,
 		"status_message":            savedStatus,

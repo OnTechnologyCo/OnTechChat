@@ -1,3 +1,16 @@
+# 완료 — 2026-12-05 단일 온테크 AI 정체성·감정·상태 통일 및 동시 요청 바쁨 양해 응답 (v1.15.55)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.55` / 트레이 `1.15.55` / Android `1.8.15` (`versionCode 195`).
+- **변경 내용** (`server/ai_persona.go`, `server/ai_friends.go`, `server/agent_jobs.go`, `server/agent_planner.go`, `server/ai_profile_test.go`):
+  - **단일 온테크 AI (1명) 통일**: 아바타(`avatar_image`/`avatar_revision`), 감정(`mood`/`mood_label`), 상태 메시지(`status_message`/`live_status_message`), 작업 상태(`presence`), 정체성 노트(`identity_notes`)를 모두 단일 공유 `AIProfile(ontech-ai)`로 일원화해 모든 사용자에게 100% 동일하게 표시되도록 수정. (수동 변경·AI 자율 변경 모두 전체 접속자에게 즉시 SSE 브로드캐스트.)
+  - **사용자별 대화 기억만 개별 유지**: `conversation` 및 `user_memories`만 해당 대화 상대별로 분리해 기억·응답(타 사용자 사적 대화 유출 차단).
+  - **다중 사용자 동시 요청 시 바쁨 상태 브로드캐스트 및 양해 응답**:
+    - AI 작업 시작(`start`)·종료(`release`) 시 `directoryChanged()`로 전체 사용자에게 실시간 `집중 중`/`바쁨` 상태 전파.
+    - `AgentPersonaContext`에 `active_jobs_count`, `other_users_active`, `queued_wait_seconds`, `was_busy_delay` 추가. 여러 사용자가 동시에 요청하거나 대기 지연이 발생하면 진행 로그에 바쁨 안내를 남기고, AI가 답변 첫머리에 "다른 분들의 요청도 함께 처리하느라 조금 바빠서 응답이 조금 늦었을 수 있어요!"처럼 자연스럽게 양해를 구한 뒤 작업을 수행하도록 반영(직접 채팅 폴백 포함).
+- **검증 및 배포 파일**:
+  - `server` 테스트(`TestProfilePresenceAndAIProfileAvatar` 단일 아바타/상태 통일 및 동시 바쁨 지연 검증 포함 10건 `1.512s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.55` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.55-x64.exe`: SHA256 `89213e3bdff51c8a6e9593a808b4cb0411ce3dd4a752f8829be98e65f202afef`.
+
 # 완료 — 2026-12-05 온테크 AI 에이전트 도구 확장 · PC 서버 GitHub 자동 업데이트 · 인증함 보관 3시간 연장 (v1.15.54)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.54` / 트레이 `1.15.54` / Android `1.8.15` (`versionCode 195`).

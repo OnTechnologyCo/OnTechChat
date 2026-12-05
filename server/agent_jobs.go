@@ -208,6 +208,7 @@ func (m *agentJobManager) start(q AgentJob) bool {
 	m.jobs.Add(1)
 	go m.execute(ctx, q)
 	m.app.changed(q.RoomID)
+	m.app.directoryChanged()
 	return true
 }
 
@@ -225,6 +226,7 @@ func (m *agentJobManager) release(q AgentJob) {
 	}
 	m.mu.Unlock()
 	m.jobs.Done()
+	m.app.directoryChanged()
 	m.wake()
 }
 
@@ -444,9 +446,16 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 			if currentUser, ok := st.Users[q.OwnerID]; ok {
 				programs = agentProgramCatalog(st, currentUser)
 			}
-			persona = buildAgentPersonaSnapshot(st, q.OwnerID)
+			curJob := q
+			if saved, ok := st.AgentJobs[q.ID]; ok {
+				curJob = saved
+			}
+			persona = buildAgentPersonaSnapshotForJob(st, curJob)
 			return nil
 		})
+		if turnNo == 1 && persona != nil && persona.WasBusyDelay {
+			m.updateProgress(q.ID, agentPlanning, turnNo, len(results), "다른 분들의 요청도 함께 처리하느라 조금 바빠요. 순서대로 응답을 준비하고 있습니다.")
+		}
 		turn, planErr := m.app.agentPlanner.Next(ctx, provider, model, q.Effort, AgentPlannerInput{
 			Request: q.RequestText, ProjectName: project.Name, Policy: policy,
 			Conversation: conversation, AIPersona: persona, Files: files, Programs: programs,
@@ -455,9 +464,15 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 		if (planErr != nil || (len(turn.ToolCalls) == 0 && strings.TrimSpace(turn.Final) == "")) &&
 			q.Mode == "auto" && turnNo == 1 && len(results) == 0 && m.app.aiExecutor != nil &&
 			ctx.Err() == nil && canFallbackToDirectChat(planErr) {
-			directMsgs := make([]AIWireMessage, 0, len(conversation)+2)
+			directMsgs := make([]AIWireMessage, 0, len(conversation)+3)
 			if strings.TrimSpace(m.app.cfg.AI.SystemPrompt) != "" {
 				directMsgs = append(directMsgs, AIWireMessage{Role: "system", Content: m.app.cfg.AI.SystemPrompt})
+			}
+			if persona != nil && persona.WasBusyDelay {
+				directMsgs = append(directMsgs, AIWireMessage{
+					Role:    "system",
+					Content: "지금 여러 사용자의 요청을 함께 처리하느라 조금 바빠서 응답이 늦어졌을 수 있습니다. 답변 첫머리에 자연스럽게 양해를 구한 뒤 요청에 성실히 답하세요.",
+				})
 			}
 			directMsgs = append(directMsgs, conversation...)
 			directMsgs = append(directMsgs, AIWireMessage{Role: "user", Content: q.RequestText})
@@ -987,14 +1002,21 @@ func applyAIAvatarChange(st *State, ownerID, action string, media *aiMedia) bool
 	if !ok || u.Disabled {
 		return false
 	}
+	profile, pok := st.AIProfiles[defaultAIProfileID]
+	if !pok {
+		ensureDefaultAIProfile(st)
+		profile = st.AIProfiles[defaultAIProfileID]
+	}
+	ts := now()
 	switch action {
 	case "reset":
-		if u.AIAvatarImage == "" && u.AIAvatarRevision == "" {
+		if profile.AvatarImage == "" && profile.AvatarRevision == "" {
 			return false
 		}
-		u.AIAvatarImage = ""
-		u.AIAvatarRevision = ""
-		st.Users[ownerID] = u
+		profile.AvatarImage = ""
+		profile.AvatarRevision = ""
+		profile.AvatarUpdatedAt = ts
+		st.AIProfiles[defaultAIProfileID] = profile
 		return true
 	case "apply_generated":
 		var raw []byte
@@ -1017,9 +1039,10 @@ func applyAIAvatarChange(st *State, ownerID, action string, media *aiMedia) bool
 		if err != nil {
 			return false
 		}
-		u.AIAvatarImage = encoded
-		u.AIAvatarRevision = digest(encoded)[:16]
-		st.Users[ownerID] = u
+		profile.AvatarImage = encoded
+		profile.AvatarRevision = digest(encoded)[:16]
+		profile.AvatarUpdatedAt = ts
+		st.AIProfiles[defaultAIProfileID] = profile
 		return true
 	}
 	return false

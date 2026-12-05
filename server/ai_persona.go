@@ -16,6 +16,10 @@ type AgentPersonaContext struct {
 	StatusMessage           string   `json:"status_message,omitempty"`
 	RecentRequests1h        int      `json:"recent_requests_1h"`
 	IdleMinutes             int64    `json:"idle_minutes"`
+	ActiveJobsCount         int      `json:"active_jobs_count"`
+	OtherUsersActive        int      `json:"other_users_active"`
+	QueuedWaitSeconds       int64    `json:"queued_wait_seconds"`
+	WasBusyDelay            bool     `json:"was_busy_delay"`
 	AutonomousAvatarAllowed bool     `json:"autonomous_avatar_allowed"`
 	IdentityNotes           []string `json:"identity_notes,omitempty"`
 	UserMemories            []string `json:"user_memories,omitempty"`
@@ -77,18 +81,29 @@ func aiMoodPresenceDot(mood string) string {
 }
 
 func countActiveAIWork(st *State) int {
-	n := 0
+	total, _ := countActiveAIWorkWithOthers(st, "")
+	return total
+}
+
+func countActiveAIWorkWithOthers(st *State, excludeOwner string) (total int, otherUsers int) {
+	others := map[string]struct{}{}
 	for _, q := range st.AIRequests {
 		if q.Status == aiQueued || q.Status == aiRunning {
-			n++
+			total++
+			if excludeOwner != "" && q.OwnerID != "" && q.OwnerID != excludeOwner {
+				others[q.OwnerID] = struct{}{}
+			}
 		}
 	}
 	for _, q := range st.AgentJobs {
 		if q.Status == agentQueued || q.Status == agentPlanning || q.Status == agentRunning {
-			n++
+			total++
+			if excludeOwner != "" && q.OwnerID != "" && q.OwnerID != excludeOwner {
+				others[q.OwnerID] = struct{}{}
+			}
 		}
 	}
-	return n
+	return total, len(others)
 }
 
 func resolveEffectiveAIMood(st *State, profile AIProfile, available bool, nowUnix int64) (mood, label, statusMsg, presence string) {
@@ -117,20 +132,12 @@ func resolveEffectiveAIMood(st *State, profile AIProfile, available bool, nowUni
 	return m, aiMoodLabel(m), msg, aiMoodPresenceDot(m)
 }
 
-func resolveEffectiveAIAvatar(u User, profile AIProfile) (imgB64, rev string) {
-	switch {
-	case u.AIAvatarImage != "" && profile.AvatarImage != "":
-		if profile.AvatarUpdatedAt > u.AIAvatarUpdatedAt {
-			return profile.AvatarImage, profile.AvatarRevision
-		}
-		return u.AIAvatarImage, u.AIAvatarRevision
-	case u.AIAvatarImage != "":
-		return u.AIAvatarImage, u.AIAvatarRevision
-	case profile.AvatarImage != "":
+// 온테크 AI는 서버 전체에 단 1명만 존재하므로 모든 사용자에게 동일한 공유 프로필 아이콘을 표시합니다.
+func resolveEffectiveAIAvatar(_ User, profile AIProfile) (imgB64, rev string) {
+	if profile.AvatarImage != "" {
 		return profile.AvatarImage, profile.AvatarRevision
-	default:
-		return "", ""
 	}
+	return "", ""
 }
 
 func containsSensitiveMemoryToken(s string) bool {
@@ -195,6 +202,10 @@ func pruneRecentTimestamps(items []int64, cutoff int64) []int64 {
 }
 
 func buildAgentPersonaSnapshot(st *State, ownerID string) *AgentPersonaContext {
+	return buildAgentPersonaSnapshotForJob(st, AgentJob{OwnerID: ownerID})
+}
+
+func buildAgentPersonaSnapshotForJob(st *State, q AgentJob) *AgentPersonaContext {
 	profile := st.AIProfiles[defaultAIProfileID]
 	nowUnix := now()
 	recent := pruneRecentTimestamps(profile.RecentInteractions, nowUnix-3600)
@@ -202,12 +213,28 @@ func buildAgentPersonaSnapshot(st *State, ownerID string) *AgentPersonaContext {
 	if profile.LastInteractionAt > 0 && nowUnix > profile.LastInteractionAt {
 		idleMin = (nowUnix - profile.LastInteractionAt) / 60
 	}
+	activeCount, otherUsers := countActiveAIWorkWithOthers(st, q.OwnerID)
+	waitSec := int64(0)
+	if q.CreatedAt > 0 {
+		ref := q.StartedAt
+		if ref <= 0 {
+			ref = nowUnix
+		}
+		if ref > q.CreatedAt {
+			waitSec = ref - q.CreatedAt
+		}
+	}
+	wasBusy := otherUsers > 0 || activeCount >= 2 || waitSec >= 3
 	mood, _, msg, _ := resolveEffectiveAIMood(st, profile, true, nowUnix)
 	ctx := &AgentPersonaContext{
 		Mood:                    mood,
 		StatusMessage:           msg,
 		RecentRequests1h:        len(recent),
 		IdleMinutes:             idleMin,
+		ActiveJobsCount:         activeCount,
+		OtherUsersActive:        otherUsers,
+		QueuedWaitSeconds:       waitSec,
+		WasBusyDelay:            wasBusy,
 		AutonomousAvatarAllowed: !profile.AutonomousAvatarOff,
 	}
 	start := 0
@@ -217,7 +244,7 @@ func buildAgentPersonaSnapshot(st *State, ownerID string) *AgentPersonaContext {
 	for _, entry := range profile.IdentityNotes[start:] {
 		ctx.IdentityNotes = append(ctx.IdentityNotes, entry.Text)
 	}
-	if u, ok := st.Users[ownerID]; ok {
+	if u, ok := st.Users[q.OwnerID]; ok {
 		uStart := 0
 		if len(u.AIMemoryNotes) > 12 {
 			uStart = len(u.AIMemoryNotes) - 12
