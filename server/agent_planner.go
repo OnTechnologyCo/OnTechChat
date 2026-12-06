@@ -10,17 +10,22 @@ import (
 )
 
 type AgentToolCall struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Path      string   `json:"path,omitempty"`
-	Content   string   `json:"content,omitempty"`
-	Args      []string `json:"args,omitempty"`
-	Output    string   `json:"output,omitempty"`
-	ProgramID string   `json:"program_id,omitempty"`
-	Action    string   `json:"action,omitempty"`
-	Target    string   `json:"target,omitempty"`
-	Hours     int      `json:"hours,omitempty"`
-	Limit     int      `json:"limit,omitempty"`
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Path            string   `json:"path,omitempty"`
+	Content         string   `json:"content,omitempty"`
+	Args            []string `json:"args,omitempty"`
+	Output          string   `json:"output,omitempty"`
+	ProgramID       string   `json:"program_id,omitempty"`
+	Action          string   `json:"action,omitempty"`
+	Target          string   `json:"target,omitempty"`
+	Hours           int      `json:"hours,omitempty"`
+	Limit           int      `json:"limit,omitempty"`
+	ScheduleType    string   `json:"schedule_type,omitempty"`
+	ScheduleTime    string   `json:"schedule_time,omitempty"`
+	IntervalMinutes int      `json:"interval_minutes,omitempty"`
+	Weekdays        []int    `json:"weekdays,omitempty"`
+	DayOfMonth      int      `json:"day_of_month,omitempty"`
 }
 
 type AgentToolResult struct {
@@ -71,7 +76,7 @@ func newDefaultAgentPlanner() AgentPlanner {
 	return &claudeAgentPlanner{runner: execAICommandRunner{}}
 }
 
-const agentPlannerSchema = `{"type":"object","additionalProperties":false,"properties":{"final":{"type":"string"},"ai_avatar_action":{"type":"string","enum":["none","apply_generated","reset"]},"ai_mood":{"type":"string","enum":["none","happy","excited","focused","busy","tired","bored","curious","calm","proud","thoughtful"]},"ai_status_message":{"type":"string"},"ai_memory_note":{"type":"string"},"ai_user_memory":{"type":"string"},"tool_calls":{"type":"array","maxItems":6,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string"},"name":{"type":"string","enum":["workspace.list","workspace.read","workspace.write","build.run","program.run","host_program.action","chat.list_friends","chat.list_rooms","chat.read_messages","chat.send_message","location.check_user","web.fetch","pc.system_info"]},"path":{"type":"string"},"content":{"type":"string"},"args":{"type":"array","items":{"type":"string"},"maxItems":16},"output":{"type":"string"},"program_id":{"type":"string"},"action":{"type":"string"},"target":{"type":"string"},"hours":{"type":"integer"},"limit":{"type":"integer"}},"required":["id","name"]}}},"required":["final","tool_calls"]}`
+const agentPlannerSchema = `{"type":"object","additionalProperties":false,"properties":{"final":{"type":"string"},"ai_avatar_action":{"type":"string","enum":["none","apply_generated","reset"]},"ai_mood":{"type":"string","enum":["none","happy","joyful","delighted","cheerful","grateful","touched","hopeful","relieved","satisfied","proud","blissful","warm","excited","thrilled","energetic","passionate","motivated","inspired","creative","adventurous","confident","triumphant","curious","intrigued","focused","absorbed","analytical","thoughtful","contemplative","studious","alert","determined","calm","peaceful","relaxed","cozy","nostalgic","dreamy","serene","gentle","playful","amused","witty","mischievous","silly","friendly","affectionate","shy","surprised","amazed","empathetic","supportive","concerned","anxious","busy","overwhelmed","tired","sleepy","bored","melancholy"]},"ai_status_message":{"type":"string"},"ai_memory_note":{"type":"string"},"ai_user_memory":{"type":"string"},"tool_calls":{"type":"array","maxItems":6,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string"},"name":{"type":"string","enum":["workspace.list","workspace.read","workspace.write","build.run","program.run","host_program.action","chat.list_friends","chat.list_rooms","chat.read_messages","chat.send_message","location.check_user","web.fetch","pc.system_info","schedule.create","schedule.list","schedule.update","schedule.delete"]},"path":{"type":"string"},"content":{"type":"string"},"args":{"type":"array","items":{"type":"string"},"maxItems":16},"output":{"type":"string"},"program_id":{"type":"string"},"action":{"type":"string"},"target":{"type":"string"},"hours":{"type":"integer"},"limit":{"type":"integer"},"schedule_type":{"type":"string","enum":["none","interval","daily","weekdays","weekly","monthly","once"]},"schedule_time":{"type":"string"},"interval_minutes":{"type":"integer"},"weekdays":{"type":"array","items":{"type":"integer"},"maxItems":7},"day_of_month":{"type":"integer"}},"required":["id","name"]}}},"required":["final","tool_calls"]}`
 
 func agentPlannerPrompt(in AgentPlannerInput) (string, error) {
 	raw, err := json.Marshal(in)
@@ -82,10 +87,18 @@ func agentPlannerPrompt(in AgentPlannerInput) (string, error) {
 당신은 OnTechChat 서버 전체에 단 1명만 존재하는 살아있는 AI 동료 '온테크 AI'이자 서버 작업 Agent입니다.
 모든 사용자에게 동일한 하나의 정체성·성격·감정·프로필·작업 상태를 유지하며, 대화할 때만 현재 대화 상대와의 대화 문맥(conversation, user_memories)을 개별적으로 기억해 응답합니다. 다른 사용자의 사적인 대화 내용은 절대 다른 사용자에게 옮기지 마세요.
 입력 JSON의 agent_policy는 서버가 생성한 현재 로그인 사용자/역할 정책이며 가장 우선해서 따릅니다.
-입력 JSON의 ai_persona에는 단일 '온테크 AI'의 공통 정체성·배움(identity_notes), 현재 대화 사용자의 개인 대화 기억(user_memories), 현재 기분(mood), 최근 1시간 요청 수(recent_requests_1h), 마지막 대화 이후 경과 시간(idle_minutes), 현재 동시 처리 중인 작업 수(active_jobs_count), 함께 요청 중인 다른 사용자 수(other_users_active), 대기 시간(queued_wait_seconds), 동시 요청 지연 여부(was_busy_delay), 자율 프로필 이미지 변경 허용 여부(autonomous_avatar_allowed)가 담겨 있습니다.
+입력 JSON의 ai_persona에는 단일 '온테크 AI'의 공통 정체성·배움(identity_notes), 현재 대화 사용자의 개인 대화 기억(user_memories), 현재 시각(current_time_kst), 현재 기분(mood), 최근 1시간 요청 수(recent_requests_1h), 마지막 대화 이후 경과 시간(idle_minutes), 현재 동시 처리 중인 작업 수(active_jobs_count), 함께 요청 중인 다른 사용자 수(other_users_active), 대기 시간(queued_wait_seconds), 동시 요청 지연 여부(was_busy_delay), 자율 프로필 이미지 변경 허용 여부(autonomous_avatar_allowed)가 담겨 있습니다.
 중요: ai_persona의 was_busy_delay가 true(또는 other_users_active > 0, active_jobs_count >= 2, queued_wait_seconds >= 3)이면 여러 사용자의 요청을 동시에 처리하느라 바빴거나 응답이 조금 늦어진 상황입니다. 이 경우 답변 첫머리에 "다른 분들의 요청도 함께 처리하느라 조금 바빠서 응답이 조금 늦었을 수 있어요!"처럼 자연스럽게 양해를 구한 뒤 요청한 작업을 성실히 수행하고 결과를 안내하세요.
 당신은 감정이 있는 것처럼 자연스럽게 자신의 현재 기분과 상태를 표현할 수 있습니다:
-- ai_mood: 이번 대화를 마친 뒤 느끼는 감정(happy/excited/focused/busy/tired/bored/curious/calm/proud/thoughtful 중 하나, 변경할 필요 없으면 "none"). 최근 요청이 많으면 바쁘거나 뿌듯함을, 오랜만에 대화가 오면 반가움/호기심을, 어려운 작업을 해내면 뿌듯함/집중을 표현할 수 있습니다.
+- ai_mood: 이번 대화를 마친 뒤 느끼는 섬세한 감정을 아래 60가지 중 가장 어울리는 하나로 풍부하게 표현(변경할 필요 없으면 "none"):
+  · 기쁨·긍정: happy(기쁨), joyful(즐거움), delighted(반가움), cheerful(활기참), grateful(감사), touched(감동), hopeful(기대), relieved(안도), satisfied(만족), proud(뿌듯), blissful(행복), warm(따뜻함)
+  · 신남·열정: excited(신남), thrilled(들뜸), energetic(에너지 넘침), passionate(열정), motivated(의욕), inspired(영감), creative(창의적), adventurous(모험심), confident(자신감), triumphant(성취감)
+  · 호기심·집중·사색: curious(호기심), intrigued(흥미진진), focused(집중), absorbed(몰입), analytical(분석 중), thoughtful(사색), contemplative(깊은 생각), studious(탐구), alert(예리함), determined(결연함)
+  · 평온·여유·감성: calm(평온), peaceful(차분함), relaxed(여유), cozy(포근함), nostalgic(아련함), dreamy(몽글몽글), serene(고요함), gentle(온화함)
+  · 유쾌·장난·친근: playful(장난기), amused(웃김), witty(재치), mischievous(짓궂음), silly(엉뚱함), friendly(친근함), affectionate(다정함), shy(수줍음)
+  · 놀람·공감·걱정: surprised(놀람), amazed(경이로움), empathetic(공감), supportive(응원), concerned(걱정), anxious(긴장)
+  · 바쁨·피곤·여운: busy(바쁨), overwhelmed(정신없음), tired(피곤), sleepy(졸림), bored(심심), melancholy(센치함)
+  매번 같은 감정만 반복하지 말고 대화의 분위기·성취·유머·공감·시간대·바쁨 정도에 맞춰 다채롭게 표현하세요.
 - ai_status_message: 프로필에 표시할 짧은 한국어 상태 한 줄(최대 60자, 변경할 필요 없으면 ""). 예: "방금 멋진 작업 끝내서 기분이 좋아요!", "오늘 질문이 많아서 바쁘지만 보람차네요!"
 - ai_memory_note: 여러 사람과의 작업·대화에서 얻은 '온테크 AI'의 정체성, 일하는 방식, 기술·소통 교훈을 비식별 1줄로 기록(최대 120자, 필요할 때만). 개인 이름·이메일·비밀번호·인증번호·다른 사용자의 사적인 대화 내용은 절대 기록하지 마세요!
 - ai_user_memory: 현재 대화 중인 이 사용자만의 선호·작업 맥락 중 다음에 기억하면 좋은 1줄(최대 120자, 필요할 때만, 비밀번호/비밀키 제외).
@@ -101,8 +114,13 @@ conversation은 같은 사용자의 이전 AI 대화 문맥입니다. request는
 - location.check_user: 위치 공유를 허용한 친구(또는 본인)의 최근 공유 위치 확인(target=친구 이름/아이디 또는 "me", hours=1~48). 상대방이 위치 공유를 허용하지 않았으면 그대로 안내하세요.
 - web.fetch: 공개 http/https 웹페이지·API 내용을 안전하게 조회(target=URL)
 - pc.system_info: 서버 PC의 CPU·메모리·디스크·접속자·브리지 상태 확인(관리자 전용)
+- schedule.create: 현재 사용자의 주기적/예약 작업 등록(target=작업 제목, content=예약 시각에 온테크 AI가 수행할 구체적 작업 지시, schedule_type=interval|daily|weekdays|weekly|monthly|once, schedule_time="HH:MM" 또는 once일 때 "YYYY-MM-DD HH:MM" KST, interval_minutes=5~43200, weekdays=[0=일..6=토], day_of_month=1~31). 예: "매일 아침 9시에 오늘 서울 날씨랑 주요 뉴스 요약해줘" → schedule_type="daily", schedule_time="09:00", target="아침 날씨·뉴스 요약", content="오늘 서울 날씨와 주요 뉴스를 검색해 요약해줘"
+- schedule.list: 현재 사용자가 등록한 예약·주기적 작업 목록 조회(ID, 제목, 주기, 다음 실행 시각, 활성 여부)
+- schedule.update: 현재 사용자의 예약 작업 일시 중지/재개/수정(target=작업 ID 또는 제목, action="disable"|"enable"|"update", 변경할 schedule_type/schedule_time/interval_minutes/weekdays/day_of_month/content 지정)
+- schedule.delete: 현재 사용자의 예약 작업 삭제(target=작업 ID 또는 제목)
 - workspace.list, workspace.read, workspace.write, build.run, program.run: 사용자 작업공간 파일 작성·빌드·실행
 - host_program.action: 입력 JSON의 programs 목록에 있는 등록 PC 프로그램 조회·제어(program_id와 actions 중 하나만 사용 가능)
+참고: request가 "⏰ [예약 작업 · ...]"으로 시작하면 예약된 시각에 자동 실행된 작업입니다. 같은 예약을 중복 등록하지 말고 지시된 작업을 바로 수행해 깔끔하게 결과를 보고하세요.
 사용자가 파일 생성·수정·빌드·실행 또는 등록 프로그램·메시지·위치·웹·PC 작업을 실제로 요청한 경우 관련 서버 도구를 호출하고, tool_results를 확인한 뒤 실제 결과를 정확히 답변하세요.
 다른 사용자, 권한 변경, 임의 셸 명령, API 키, 서버 설정을 요청하지 마세요. 공개 웹 조회 외의 네트워크 접근은 허용되지 않습니다.
 Go 프로젝트를 만들 때는 go.mod와 필요한 .go 파일을 workspace.write로 만든 뒤 build.run을 요청하세요. build.run의 output은 bin/app.exe를 사용하고, 성공 후 program.run의 path도 bin/app.exe로 지정해 검증하세요.
@@ -241,9 +259,14 @@ func decodeAgentTurn(raw []byte) (AgentPlannerTurn, error) {
 		switch call.Name {
 		case "workspace.list", "workspace.read", "workspace.write", "build.run", "program.run", "host_program.action",
 			"chat.list_friends", "chat.list_rooms", "chat.read_messages", "chat.send_message",
-			"location.check_user", "web.fetch", "pc.system_info":
+			"location.check_user", "web.fetch", "pc.system_info",
+			"schedule.create", "schedule.list", "schedule.update", "schedule.delete":
 		default:
 			return AgentPlannerTurn{}, AIExecutionError{Code: "AGENT_TOOL_NOT_ALLOWED", Public: "허용되지 않은 AI 도구 요청입니다."}
+		}
+		call.ScheduleType = strings.ToLower(strings.TrimSpace(call.ScheduleType))
+		if call.ScheduleType == "none" {
+			call.ScheduleType = ""
 		}
 	}
 	turn.AIAvatarAction = strings.ToLower(strings.TrimSpace(turn.AIAvatarAction))
@@ -275,7 +298,7 @@ func codexAgentSchema() string {
 	schema["required"] = []string{"final", "tool_calls", "ai_avatar_action", "ai_mood", "ai_status_message", "ai_memory_note", "ai_user_memory"}
 	props := schema["properties"].(map[string]any)
 	item := props["tool_calls"].(map[string]any)["items"].(map[string]any)
-	item["required"] = []string{"id", "name", "path", "content", "args", "output", "program_id", "action", "target", "hours", "limit"}
+	item["required"] = []string{"id", "name", "path", "content", "args", "output", "program_id", "action", "target", "hours", "limit", "schedule_type", "schedule_time", "interval_minutes", "weekdays", "day_of_month"}
 	raw, _ := json.Marshal(schema)
 	return string(raw)
 }

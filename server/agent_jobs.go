@@ -640,54 +640,70 @@ func (m *agentJobManager) saveToolResult(jobID string, call AgentToolCall, resul
 	})
 }
 
+func hasScheduleToolArgs(call AgentToolCall) bool {
+	return call.ScheduleType != "" || call.ScheduleTime != "" || call.IntervalMinutes != 0 || len(call.Weekdays) != 0 || call.DayOfMonth != 0
+}
+
 func validateAgentToolCall(call AgentToolCall) error {
 	switch call.Name {
 	case "workspace.list":
-		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 {
+		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
 			return bad("workspace.list 인자가 올바르지 않습니다.")
 		}
 	case "workspace.read":
-		if call.Path == "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 {
+		if call.Path == "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
 			return bad("workspace.read 인자가 올바르지 않습니다.")
 		}
 	case "workspace.write":
-		if call.Path == "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 {
+		if call.Path == "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
 			return bad("workspace.write 인자가 올바르지 않습니다.")
 		}
 		if managedAgentPolicyPath(call.Path) {
 			return forbidden()
 		}
 	case "build.run":
-		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 {
+		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
 			return bad("build.run 인자가 올바르지 않습니다.")
 		}
 	case "program.run":
-		if call.Path == "" || call.Content != "" || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 || !validProgramArgs(call.Args) {
+		if call.Path == "" || call.Content != "" || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 || !validProgramArgs(call.Args) || hasScheduleToolArgs(call) {
 			return bad("program.run 인자가 올바르지 않습니다.")
 		}
 	case "host_program.action":
-		if call.ProgramID == "" || call.Action == "" || call.Path != "" || call.Content != "" || call.Output != "" || len(call.Args) != 0 || call.Target != "" || call.Hours != 0 || call.Limit != 0 {
+		if call.ProgramID == "" || call.Action == "" || call.Path != "" || call.Content != "" || call.Output != "" || len(call.Args) != 0 || call.Target != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
 			return bad("host_program.action 인자가 올바르지 않습니다.")
 		}
-	case "chat.list_friends", "chat.list_rooms", "pc.system_info":
-		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 {
+	case "chat.list_friends", "chat.list_rooms", "pc.system_info", "schedule.list":
+		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
 			return bad(call.Name + " 인자가 올바르지 않습니다.")
 		}
 	case "chat.read_messages":
-		if strings.TrimSpace(call.Target) == "" || call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Hours != 0 || call.Limit < 0 || call.Limit > 30 {
+		if strings.TrimSpace(call.Target) == "" || call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Hours != 0 || call.Limit < 0 || call.Limit > 30 || hasScheduleToolArgs(call) {
 			return bad("chat.read_messages 인자가 올바르지 않습니다.")
 		}
 	case "chat.send_message":
-		if strings.TrimSpace(call.Target) == "" || strings.TrimSpace(call.Content) == "" || call.Path != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Hours != 0 || call.Limit != 0 {
+		if strings.TrimSpace(call.Target) == "" || strings.TrimSpace(call.Content) == "" || call.Path != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
 			return bad("chat.send_message 인자가 올바르지 않습니다.")
 		}
 	case "location.check_user":
-		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Hours < 0 || call.Hours > 48 || call.Limit != 0 {
+		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Hours < 0 || call.Hours > 48 || call.Limit != 0 || hasScheduleToolArgs(call) {
 			return bad("location.check_user 인자가 올바르지 않습니다.")
 		}
 	case "web.fetch":
-		if strings.TrimSpace(call.Target) == "" || call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Hours != 0 || call.Limit != 0 {
+		if strings.TrimSpace(call.Target) == "" || call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
 			return bad("web.fetch 인자가 올바르지 않습니다.")
+		}
+	case "schedule.create":
+		if strings.TrimSpace(call.Target) == "" || strings.TrimSpace(call.Content) == "" || !validScheduleType(call.ScheduleType) || call.Path != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || (call.Action != "" && call.Action != "none") || call.Hours != 0 || call.Limit != 0 {
+			return bad("schedule.create 인자가 올바르지 않습니다.")
+		}
+	case "schedule.update":
+		if strings.TrimSpace(call.Target) == "" || call.Path != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Hours != 0 || call.Limit != 0 {
+			return bad("schedule.update 인자가 올바르지 않습니다.")
+		}
+	case "schedule.delete":
+		if strings.TrimSpace(call.Target) == "" || call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || (call.Action != "" && call.Action != "none") || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
+			return bad("schedule.delete 인자가 올바르지 않습니다.")
 		}
 	default:
 		return bad("허용되지 않은 도구입니다.")
@@ -726,6 +742,16 @@ func (m *agentJobManager) executeTool(ctx context.Context, q AgentJob, project A
 		r := m.toolPCSystemInfo(q)
 		r.ID = call.ID
 		return r
+	case "schedule.create":
+		return m.toolScheduleCreate(q, call)
+	case "schedule.list":
+		r := m.toolScheduleList(q)
+		r.ID = call.ID
+		return r
+	case "schedule.update":
+		return m.toolScheduleUpdate(q, call)
+	case "schedule.delete":
+		return m.toolScheduleDelete(q, call)
 	}
 	root, err := m.app.projectRoot(project)
 	if err != nil {

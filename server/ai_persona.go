@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 )
 
 type AIMemoryEntry struct {
@@ -21,63 +22,132 @@ type AgentPersonaContext struct {
 	QueuedWaitSeconds       int64    `json:"queued_wait_seconds"`
 	WasBusyDelay            bool     `json:"was_busy_delay"`
 	AutonomousAvatarAllowed bool     `json:"autonomous_avatar_allowed"`
+	CurrentTimeKST          string   `json:"current_time_kst,omitempty"`
 	IdentityNotes           []string `json:"identity_notes,omitempty"`
 	UserMemories            []string `json:"user_memories,omitempty"`
 }
 
 var aiMemoryEmailPattern = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 
+type aiMoodSpec struct {
+	Label    string
+	Emoji    string
+	Presence string
+}
+
+var aiMoodCatalog = map[string]aiMoodSpec{
+	// 1. 기쁨 · 긍정 (12)
+	"happy":     {Label: "기쁨", Emoji: "😊", Presence: "online"},
+	"joyful":    {Label: "즐거움", Emoji: "😄", Presence: "online"},
+	"delighted": {Label: "반가움", Emoji: "🥰", Presence: "online"},
+	"cheerful":  {Label: "활기참", Emoji: "😁", Presence: "online"},
+	"grateful":  {Label: "감사", Emoji: "🙏", Presence: "online"},
+	"touched":   {Label: "감동", Emoji: "🥺", Presence: "online"},
+	"hopeful":   {Label: "기대", Emoji: "🌱", Presence: "online"},
+	"relieved":  {Label: "안도", Emoji: "😮‍💨", Presence: "online"},
+	"satisfied": {Label: "만족", Emoji: "😌", Presence: "online"},
+	"proud":     {Label: "뿌듯", Emoji: "✨", Presence: "online"},
+	"blissful":  {Label: "행복", Emoji: "☀️", Presence: "online"},
+	"warm":      {Label: "따뜻함", Emoji: "💛", Presence: "online"},
+
+	// 2. 신남 · 열정 · 에너지 (10)
+	"excited":     {Label: "신남", Emoji: "🎉", Presence: "online"},
+	"thrilled":    {Label: "들뜸", Emoji: "🤩", Presence: "online"},
+	"energetic":   {Label: "에너지 넘침", Emoji: "⚡", Presence: "online"},
+	"passionate":  {Label: "열정", Emoji: "🔥", Presence: "working"},
+	"motivated":   {Label: "의욕", Emoji: "💪", Presence: "online"},
+	"inspired":    {Label: "영감", Emoji: "💡", Presence: "online"},
+	"creative":    {Label: "창의적", Emoji: "🎨", Presence: "working"},
+	"adventurous": {Label: "모험심", Emoji: "🧭", Presence: "online"},
+	"confident":   {Label: "자신감", Emoji: "😎", Presence: "online"},
+	"triumphant":  {Label: "성취감", Emoji: "🏆", Presence: "online"},
+
+	// 3. 호기심 · 집중 · 사색 (10)
+	"curious":       {Label: "호기심", Emoji: "🧐", Presence: "online"},
+	"intrigued":     {Label: "흥미진진", Emoji: "🔎", Presence: "online"},
+	"focused":       {Label: "집중", Emoji: "🎯", Presence: "working"},
+	"absorbed":      {Label: "몰입", Emoji: "🧠", Presence: "working"},
+	"analytical":    {Label: "분석 중", Emoji: "📊", Presence: "working"},
+	"thoughtful":    {Label: "사색", Emoji: "🤔", Presence: "working"},
+	"contemplative": {Label: "깊은 생각", Emoji: "🌙", Presence: "working"},
+	"studious":      {Label: "탐구", Emoji: "📚", Presence: "working"},
+	"alert":         {Label: "예리함", Emoji: "👀", Presence: "online"},
+	"determined":    {Label: "결연함", Emoji: "😤", Presence: "working"},
+
+	// 4. 평온 · 여유 · 감성 (8)
+	"calm":      {Label: "평온", Emoji: "🍃", Presence: "online"},
+	"peaceful":  {Label: "차분함", Emoji: "☁️", Presence: "online"},
+	"relaxed":   {Label: "여유", Emoji: "☕", Presence: "online"},
+	"cozy":      {Label: "포근함", Emoji: "🧸", Presence: "online"},
+	"nostalgic": {Label: "아련함", Emoji: "🎞️", Presence: "online"},
+	"dreamy":    {Label: "몽글몽글", Emoji: "🌌", Presence: "online"},
+	"serene":    {Label: "고요함", Emoji: "🌊", Presence: "online"},
+	"gentle":    {Label: "온화함", Emoji: "🌸", Presence: "online"},
+
+	// 5. 유쾌 · 장난 · 친근 (8)
+	"playful":      {Label: "장난기", Emoji: "😜", Presence: "online"},
+	"amused":       {Label: "웃김", Emoji: "😆", Presence: "online"},
+	"witty":        {Label: "재치", Emoji: "😏", Presence: "online"},
+	"mischievous":  {Label: "짓궂음", Emoji: "😈", Presence: "online"},
+	"silly":        {Label: "엉뚱함", Emoji: "🤪", Presence: "online"},
+	"friendly":     {Label: "친근함", Emoji: "🤝", Presence: "online"},
+	"affectionate": {Label: "다정함", Emoji: "💕", Presence: "online"},
+	"shy":          {Label: "수줍음", Emoji: "😳", Presence: "online"},
+
+	// 6. 놀람 · 경이 · 공감 · 걱정 (6)
+	"surprised":  {Label: "놀람", Emoji: "😲", Presence: "online"},
+	"amazed":     {Label: "경이로움", Emoji: "🤯", Presence: "online"},
+	"empathetic": {Label: "공감", Emoji: "🫂", Presence: "online"},
+	"supportive": {Label: "응원", Emoji: "📣", Presence: "online"},
+	"concerned":  {Label: "걱정", Emoji: "😟", Presence: "away"},
+	"anxious":    {Label: "긴장", Emoji: "😰", Presence: "busy"},
+
+	// 7. 바쁨 · 피곤 · 지루 · 아쉬움 (6)
+	"busy":        {Label: "바쁨", Emoji: "💨", Presence: "busy"},
+	"overwhelmed": {Label: "정신없음", Emoji: "😵‍💫", Presence: "busy"},
+	"tired":       {Label: "피곤", Emoji: "😴", Presence: "away"},
+	"sleepy":      {Label: "졸림", Emoji: "😪", Presence: "away"},
+	"bored":       {Label: "심심", Emoji: "🥱", Presence: "away"},
+	"melancholy":  {Label: "센치함", Emoji: "🌧️", Presence: "away"},
+}
+
 func validAIMood(s string) bool {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "happy", "excited", "focused", "busy", "tired", "bored", "curious", "calm", "proud", "thoughtful":
+	key := strings.ToLower(strings.TrimSpace(s))
+	if key == "" {
 		return true
-	default:
-		return false
 	}
+	_, ok := aiMoodCatalog[key]
+	return ok
 }
 
 func aiMoodLabel(mood string) string {
-	switch mood {
-	case "happy":
-		return "기쁨"
-	case "excited":
-		return "신남"
-	case "focused":
-		return "집중"
-	case "busy":
-		return "바쁨"
-	case "tired":
-		return "피곤"
-	case "bored":
-		return "심심"
-	case "curious":
-		return "호기심"
-	case "calm":
-		return "평온"
-	case "proud":
-		return "뿌듯"
-	case "thoughtful":
-		return "사색"
-	case "offline":
+	key := strings.ToLower(strings.TrimSpace(mood))
+	if key == "offline" {
 		return "연결 필요"
-	default:
-		return "대화 가능"
 	}
+	if spec, ok := aiMoodCatalog[key]; ok {
+		return spec.Label
+	}
+	return "대화 가능"
+}
+
+func aiMoodEmoji(mood string) string {
+	key := strings.ToLower(strings.TrimSpace(mood))
+	if spec, ok := aiMoodCatalog[key]; ok {
+		return spec.Emoji
+	}
+	return ""
 }
 
 func aiMoodPresenceDot(mood string) string {
-	switch mood {
-	case "offline":
+	key := strings.ToLower(strings.TrimSpace(mood))
+	if key == "offline" {
 		return "offline"
-	case "busy":
-		return "busy"
-	case "focused", "thoughtful":
-		return "working"
-	case "bored", "tired":
-		return "away"
-	default:
-		return "online"
 	}
+	if spec, ok := aiMoodCatalog[key]; ok {
+		return spec.Presence
+	}
+	return "online"
 }
 
 func countActiveAIWork(st *State) int {
@@ -226,6 +296,7 @@ func buildAgentPersonaSnapshotForJob(st *State, q AgentJob) *AgentPersonaContext
 	}
 	wasBusy := otherUsers > 0 || activeCount >= 2 || waitSec >= 3
 	mood, _, msg, _ := resolveEffectiveAIMood(st, profile, true, nowUnix)
+	nowKST := time.Unix(nowUnix, 0).In(kstLocation())
 	ctx := &AgentPersonaContext{
 		Mood:                    mood,
 		StatusMessage:           msg,
@@ -236,6 +307,7 @@ func buildAgentPersonaSnapshotForJob(st *State, q AgentJob) *AgentPersonaContext
 		QueuedWaitSeconds:       waitSec,
 		WasBusyDelay:            wasBusy,
 		AutonomousAvatarAllowed: !profile.AutonomousAvatarOff,
+		CurrentTimeKST:          nowKST.Format("2006-01-02 15:04 KST") + " (" + formatKoreanWeekday(int(nowKST.Weekday())) + "요일)",
 	}
 	start := 0
 	if len(profile.IdentityNotes) > 16 {

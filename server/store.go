@@ -147,6 +147,7 @@ type State struct {
 	Outbox                map[string]Outbox                 `json:"outbox"`
 	MailCursors           map[string]MailCursor             `json:"mail_cursors"`
 	AIRequests            map[string]AIRequest              `json:"ai_requests"`
+	AISchedules           map[string]AISchedule             `json:"ai_schedules,omitempty"`
 }
 
 var errUnchanged = errors.New("unchanged transaction")
@@ -162,7 +163,7 @@ type Store struct {
 }
 
 func emptyState() State {
-	return State{Schema: 1, NextMessage: 1, Users: map[string]User{}, Sessions: map[string]Session{}, Rooms: map[string]Room{}, Messages: []Message{}, Files: map[string]Attachment{}, Devices: map[string]Device{}, Outbox: map[string]Outbox{}, MailCursors: map[string]MailCursor{}, AIRequests: map[string]AIRequest{}, AIProfiles: map[string]AIProfile{}, AIDefaultRooms: map[string]string{}, AccessGrants: map[string]AccessGrant{}, AgentProjects: map[string]AgentProject{}, AgentJobs: map[string]AgentJob{}, AgentArtifacts: map[string]AgentArtifact{}, ProgramDefinitions: map[string]ProgramDefinition{}, ProgramInstances: map[string]ProgramInstance{}, AuditEvents: []AuditEvent{}}
+	return State{Schema: 1, NextMessage: 1, Users: map[string]User{}, Sessions: map[string]Session{}, Rooms: map[string]Room{}, Messages: []Message{}, Files: map[string]Attachment{}, Devices: map[string]Device{}, Outbox: map[string]Outbox{}, MailCursors: map[string]MailCursor{}, AIRequests: map[string]AIRequest{}, AISchedules: map[string]AISchedule{}, AIProfiles: map[string]AIProfile{}, AIDefaultRooms: map[string]string{}, AccessGrants: map[string]AccessGrant{}, AgentProjects: map[string]AgentProject{}, AgentJobs: map[string]AgentJob{}, AgentArtifacts: map[string]AgentArtifact{}, ProgramDefinitions: map[string]ProgramDefinition{}, ProgramInstances: map[string]ProgramInstance{}, AuditEvents: []AuditEvent{}}
 }
 func openStore(dir string) (s *Store, err error) {
 	if e := os.MkdirAll(dir, 0700); e != nil {
@@ -245,6 +246,9 @@ func openStore(dir string) (s *Store, err error) {
 	if st.AIRequests == nil {
 		st.AIRequests = map[string]AIRequest{}
 	}
+	if st.AISchedules == nil {
+		st.AISchedules = map[string]AISchedule{}
+	}
 	ensureAgentStateMaps(&st)
 	s.data = st
 	if e = os.MkdirAll(filepath.Join(dir, "files"), 0700); e != nil {
@@ -300,6 +304,9 @@ func (s *Store) update(fn func(*State) error) error {
 		return e
 	}
 	ensureAgentStateMaps(&next)
+	if next.AISchedules == nil {
+		next.AISchedules = map[string]AISchedule{}
+	}
 	if e = fn(&next); e != nil {
 		if errors.Is(e, errUnchanged) {
 			return nil

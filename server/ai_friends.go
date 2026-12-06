@@ -149,6 +149,7 @@ func (a *App) aiFriends(w http.ResponseWriter, r *http.Request, u User) {
 				"live_status_message":       liveStatus,
 				"mood":                      mood,
 				"mood_label":                moodLabel,
+				"mood_emoji":                aiMoodEmoji(mood),
 				"presence":                  aiPresence,
 				"autonomous_avatar_allowed": !profile.AutonomousAvatarOff,
 				"identity_notes":            identityNotes,

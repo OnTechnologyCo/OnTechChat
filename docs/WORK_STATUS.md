@@ -1,3 +1,20 @@
+# 완료 — 2026-12-07 온테크 AI 사용자별 주기적·예약 작업 자동 실행 및 60종 풍부한 감정 표현 확장 (v1.15.56)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.56` / 트레이 `1.15.56` / Android `1.8.15` (`versionCode 195`).
+- **1) 사용자별 주기적·예약 작업 자동 실행** (`server/ai_schedules.go`, `server/store.go`, `server/agent_planner.go`, `server/agent_jobs.go`, `server/app.go`, `server/web/messenger.js`, `server/web/messenger.css`, `server/ai_schedules_test.go`):
+  - 암호화 영속 저장소(`State.AISchedules`)에 사용자별 예약·주기적 작업 저장(재시작/재부팅 후 유지, 사용자당 최대 20개, 최소 반복 간격 5분, 타 사용자 완전 격리).
+  - 지원 주기(KST 기준): `interval`(N분/N시간마다), `daily`(매일 HH:MM), `weekdays`(평일 HH:MM), `weekly`(지정 요일 HH:MM), `monthly`(매달 N일 HH:MM, 말일 자동 보정), `once`(1회 예약, 실행 후 자동 비활성화).
+  - AI 대화 중 자연어로 요청하면 구조화 도구 `schedule.create`, `schedule.list`, `schedule.update`, `schedule.delete`로 등록·조회·일시중지/재개·수정·삭제 가능. `AgentPersonaContext.CurrentTimeKST`를 함께 제공해 상대 시각("내일 오전 9시", "30분마다")을 정확히 계산.
+  - 서버 백그라운드 워커(`aiScheduleLoop`, 15초 주기)가 실행 시각이 된 작업을 해당 사용자의 AI 대화방에 `⏰ [예약 작업 · 제목 (주기)]` 메시지로 자동 실행(`enqueueAutomaticAgentJob`), 동일 방 중복 실행 방지 및 SSE/푸시 알림 전파.
+  - REST API(`GET /api/ai/schedules`, `PATCH /api/ai/schedules/{id}`, `DELETE /api/ai/schedules/{id}`) 및 온테크 AI 프로필 팝업(`showAIProfile()`) 내 **내 예약 · 주기적 작업** 목록(일시 중지/재개·삭제) 추가.
+- **2) 온테크 AI 감정 표현 60종(6배 확장)** (`server/ai_persona.go`, `server/ai_friends.go`, `server/agent_planner.go`, `server/web/messenger.js`):
+  - 기존 10종에서 **60종**(기쁨·긍정 12, 신남·열정 10, 호기심·집중·사색 10, 평온·여유·감성 8, 유쾌·장난·친근 8, 놀람·공감·걱정 6, 바쁨·피곤·여운 6)으로 확장.
+  - 모든 감정에 전용 이모지·한국어 라벨·접속 상태 점(`online`/`working`/`busy`/`away`)을 단일 카탈로그(`aiMoodCatalog`)로 관리하고 `agentPlannerSchema`·`/api/ai/friends`(`mood_emoji`)·웹 UI(`aiMoodDisplay`)를 100% 동기화(빈 문자열 enum 없음 검증 포함).
+- **검증 및 배포 파일** (실제 운영 PC에서 예약 시각 도달 시 실제 CLI 응답 및 감정 변화 확인 필요):
+  - `server` 단위 테스트 15건 통과(`TestAIScheduleComputeNextRun`, `TestAIScheduleToolsIsolationAndHTTP`, `TestAIScheduleFireDueEnqueuesJobAndAdvances`, `TestAIScheduleDecodeTurnNormalizesNoneScheduleType`, `TestAIMoodCatalogAndPlannerSchemaSync`, Antigravity/Codex 스키마·에이전트·프로필 테스트 포함 `1.968s`).
+  - `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 30개, Inno Setup `1.15.56` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.56-x64.exe`: SHA256 `0805b07426f2364aec98f350db05b54c898a95d838fcbadef1026340296b37b3`.
+
 # 완료 — 2026-12-05 단일 온테크 AI 정체성·감정·상태 통일 및 동시 요청 바쁨 양해 응답 (v1.15.55)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.55` / 트레이 `1.15.55` / Android `1.8.15` (`versionCode 195`).

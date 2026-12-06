@@ -13,11 +13,25 @@ const shownName=u=>u?.display_name||u?.username||'사용자';
 const roleLabel=role=>role==='superadmin'?'최고관리자':role==='admin'?'관리자':'';
 const roomTime=t=>{const d=new Date(t*1000),today=new Date();return d.toDateString()===today.toDateString()?d.toLocaleTimeString('ko-KR',{hour:'numeric',minute:'2-digit'}):d.toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'});};
 const presenceLabel=p=>({online:'온라인',away:'자리비움',busy:'바쁨',offline:'오프라인',working:'응답 중',ready:'대화 가능'}[p]||'오프라인');
-const aiMoodDisplay=m=>({
- happy:'😊 기쁨',excited:'🎉 신남',focused:'🔥 집중',busy:'⚡ 바쁨',
- tired:'😴 피곤',bored:'🥱 심심',curious:'🧐 호기심',calm:'😌 평온',
- proud:'✨ 뿌듯',thoughtful:'🤔 사색',offline:'연결 필요'
-}[m]||'대화 가능');
+const aiMoodDisplay=(m,p=null)=>({
+ happy:'😊 기쁨',joyful:'😄 즐거움',delighted:'🥰 반가움',cheerful:'😁 활기참',
+ grateful:'🙏 감사',touched:'🥺 감동',hopeful:'🌱 기대',relieved:'😮‍💨 안도',
+ satisfied:'😌 만족',proud:'✨ 뿌듯',blissful:'☀️ 행복',warm:'💛 따뜻함',
+ excited:'🎉 신남',thrilled:'🤩 들뜸',energetic:'⚡ 에너지 넘침',passionate:'🔥 열정',
+ motivated:'💪 의욕',inspired:'💡 영감',creative:'🎨 창의적',adventurous:'🧭 모험심',
+ confident:'😎 자신감',triumphant:'🏆 성취감',
+ curious:'🧐 호기심',intrigued:'🔎 흥미진진',focused:'🎯 집중',absorbed:'🧠 몰입',
+ analytical:'📊 분석 중',thoughtful:'🤔 사색',contemplative:'🌙 깊은 생각',studious:'📚 탐구',
+ alert:'👀 예리함',determined:'😤 결연함',
+ calm:'🍃 평온',peaceful:'☁️ 차분함',relaxed:'☕ 여유',cozy:'🧸 포근함',
+ nostalgic:'🎞️ 아련함',dreamy:'🌌 몽글몽글',serene:'🌊 고요함',gentle:'🌸 온화함',
+ playful:'😜 장난기',amused:'😆 웃김',witty:'😏 재치',mischievous:'😈 짓궂음',
+ silly:'🤪 엉뚱함',friendly:'🤝 친근함',affectionate:'💕 다정함',shy:'😳 수줍음',
+ surprised:'😲 놀람',amazed:'🤯 경이로움',empathetic:'🫂 공감',supportive:'📣 응원',
+ concerned:'😟 걱정',anxious:'😰 긴장',
+ busy:'💨 바쁨',overwhelmed:'😵‍💫 정신없음',tired:'😴 피곤',sleepy:'😪 졸림',
+ bored:'🥱 심심',melancholy:'🌧️ 센치함',offline:'연결 필요'
+}[m]||(p?.mood_label?((p.mood_emoji?p.mood_emoji+' ':'')+p.mood_label):'대화 가능'));
 function presenceBadge(p,customLabel=''){
  const key=p||'offline';
  const badge=el('span','presence-badge '+key);
@@ -36,7 +50,7 @@ function currentAIMood(){
  const p=aiFriends[0];
  if(!p?.available)return {mood:'offline',label:'연결 필요',presence:'offline'};
  const mood=p.mood||'curious';
- return {mood,label:aiMoodDisplay(mood),presence:p.presence||'online'};
+ return {mood,label:aiMoodDisplay(mood,p),presence:p.presence||'online'};
 }
 function currentAIPresence(){
  return currentAIMood().presence;
@@ -196,7 +210,7 @@ function renderAITab(){
    const aiPresence=p.available?(p.presence||'online'):'offline';
    b.append(avatarNode({display_name:p.name,avatar_revision:p.avatar_revision},'','ai',aiPresence));
    const text=el('span','row-text');
-   const moodText=p.available?aiMoodDisplay(p.mood||'curious'):'연결 필요';
+   const moodText=p.available?aiMoodDisplay(p.mood||'curious',p):'연결 필요';
    const subText=p.available?(moodText+' · '+(p.status_message||p.live_status_message||p.description||'AI 대화')):(p.unavailable_reason||'현재 사용 불가');
    text.append(el('strong','',p.name),el('small','',subText));
    b.append(text);if(!p.available)b.classList.add('unavailable');
@@ -286,6 +300,40 @@ function showAIProfile(){
   memSection.append(action('내 AI 기억 비우기',async()=>{if(!confirm('나와 관련된 AI 기억을 비울까요?'))return;await api('/ai/memories?scope=user','DELETE');await refreshAIFriends();showAIProfile();toast('내 AI 기억을 비웠습니다.');},'text-button'));}
  else memSection.append(el('p','dialog-note','대화를 나누면 나의 작업 스타일과 맥락을 여기에 기억합니다.'));
  body.append(memSection);
+ const schedSection=el('div','ai-memory-section'),schedHead=el('h3','','내 예약 · 주기적 작업'),schedBody=el('div','ai-schedule-list');
+ schedBody.append(el('p','dialog-note','예약 작업을 불러오는 중…'));
+ schedSection.append(schedHead,schedBody);
+ body.append(schedSection);
+ const loadSchedules=async()=>{
+  try{
+   const items=await api('/ai/schedules');
+   if(!schedBody.isConnected)return;
+   const list=Array.isArray(items)?items:[];
+   schedHead.textContent='내 예약 · 주기적 작업 ('+list.length+')';
+   schedBody.replaceChildren();
+   if(!list.length){
+    schedBody.append(el('p','dialog-note','AI 대화에서 "매일 오전 9시에 오늘 뉴스 요약해줘"처럼 요청하면 자동으로 기억하고 실행합니다.'));
+    return;
+   }
+   for(const item of list){
+    const card=el('div','ai-schedule-item'+(item.enabled?'':' paused'));
+    const head=el('div','ai-schedule-head');
+    head.append(el('strong','',item.title),el('span','ai-schedule-badge',item.schedule_summary||item.schedule_type));
+    const meta=el('small','ai-schedule-meta',item.enabled?(item.next_run_text?'다음 실행: '+item.next_run_text:'실행 대기 중'):'일시 중지됨');
+    const promptLine=el('p','ai-schedule-prompt',item.prompt||'');
+    const actions=el('div','ai-schedule-actions');
+    actions.append(
+     action(item.enabled?'일시 중지':'재개',async()=>{await api('/ai/schedules/'+encodeURIComponent(item.id),'PATCH',{enabled:!item.enabled});toast(item.enabled?'예약 작업을 일시 중지했습니다.':'예약 작업을 재개했습니다.');await loadSchedules();},'secondary'),
+     action('삭제',async()=>{if(!confirm('예약 작업 「'+item.title+'」을(를) 삭제할까요?'))return;await api('/ai/schedules/'+encodeURIComponent(item.id),'DELETE');toast('예약 작업을 삭제했습니다.');await loadSchedules();},'text-button danger')
+    );
+    card.append(head,meta,promptLine,actions);
+    schedBody.append(card);
+   }
+  }catch(e){
+   if(schedBody.isConnected)schedBody.replaceChildren(el('p','dialog-note','예약 작업 목록을 불러오지 못했습니다.'));
+  }
+ };
+ loadSchedules();
 }
 async function editAIProfile(){
  if(!currentUser)return;

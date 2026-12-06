@@ -186,7 +186,7 @@ func newApp(c Config) (*App, error) {
 func (a *App) startWorkers() {
 	a.wg.Add(1)
 	go func() { defer a.wg.Done(); a.conversationHelpMaintenance(a.ctx.Done()) }()
-	for _, work := range []func(){a.maintenanceLoop, a.mailLoop, a.pushLoop} {
+	for _, work := range []func(){a.maintenanceLoop, a.mailLoop, a.pushLoop, a.aiScheduleLoop} {
 		a.wg.Add(1)
 		go func(f func()) { defer a.wg.Done(); f() }(work)
 	}
@@ -449,6 +449,9 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/app-updates/deployment", auth(a.apkDeployment))
 	mux.HandleFunc("DELETE /api/messages/{id}", auth(a.deleteMessage))
 	mux.HandleFunc("DELETE /api/rooms/{room}/ai/messages", auth(a.clearAIConversation))
+	mux.HandleFunc("GET /api/ai/schedules", auth(a.listAISchedules))
+	mux.HandleFunc("PATCH /api/ai/schedules/{id}", auth(a.updateAIScheduleHTTP))
+	mux.HandleFunc("DELETE /api/ai/schedules/{id}", auth(a.deleteAIScheduleHTTP))
 	mux.HandleFunc("DELETE /api/rooms/{room}/messages", auth(a.clearChatConversation))
 	mux.HandleFunc("POST /api/rooms/{room}/files", auth(a.upload))
 	mux.HandleFunc("GET /api/files/{id}", auth(a.download))
