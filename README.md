@@ -52,3 +52,5 @@ PowerShell에서 실행:
 서버 설정 → 외부 접속에서 도메인 자동 HTTPS를 설정할 수 있습니다. 무료 공인 인증서 발급·갱신과 별도443 수신을 지원하며 기존 IP 접속은 보존합니다. Cloudflare DNS 전용과 외부443 연결이 필요합니다. [설정 순서](docs/server/RELEASE-1.15.34.md).
 
 Windows Setup은 Inno Setup으로만 생성합니다. 기존 자체 Setup UI/게시 경로는 제거했으며 설치·업데이트·데이터 보존 처리는 내부 작업자로 유지합니다. 컴파일러: build.config.json의 innoSetup. 설치 후 서버 설정 → 외부 접속에서 자동 HTTPS를 설정합니다.
+
+1.15.54~1.15.56: 온테크 AI 에이전트 도구(채팅·위치·웹·PC 상태), PC 서버 GitHub 자동 업데이트, 인증함 3시간 보관, 단일 온테크 AI 정체성 통일 및 동시 요청 바쁨 양해, 사용자별 주기적·예약 작업 자동 실행, 60종 감정 표현 확장을 추가했습니다. 상세: [RELEASE-1.15.56.md](docs/server/RELEASE-1.15.56.md).

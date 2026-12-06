@@ -177,3 +177,12 @@
 - 배포용 Windows Setup은 Inno Setup으로만 만든다. 정의 installer/OnTechChat.iss, 컴파일러 build.config.json의 innoSetup, 빌드 진입점 build.ps1.
 - 기존 메시지 박스 설치 UI와 Go EXE 직접 Setup 게시 경로는 제거 상태를 유지한다. 내부 설치 작업자는 서비스·업데이트 복원·데이터 보존·기존 단일 제거 항목에 사용한다.
 - 사용자는 검증을 핵심만 요구했다. 이번 변경은 -Validation HTTPSSetup으로 HTTPS/설치 핵심만 검사하며 불필요한 전체 반복 검증을 하지 않는다.
+
+## 2026-12-07 최신 사용자 지시 — 단일 온테크 AI · 60종 감정 · 사용자별 예약 작업 · PC 자동 업데이트 (v1.15.54~v1.15.56)
+- 온테크 AI는 서버 전체에 단 1명이다. 아바타·감정·상태 메시지·작업 상태·정체성 노트(`identity_notes`)는 단일 공유 `AIProfile(ontech-ai)`로 모든 사용자에게 동일하게 표시하며, 대화 문맥(`conversation`), 개인 기억(`user_memories`), 개인 예약 작업(`AISchedules`)만 사용자별로 엄격히 분리한다.
+- 여러 사용자가 동시에 요청해 바쁠 때는 실시간으로 상태를 브로드캐스트하고, 응답이 지연된 사용자에게 자연스럽게 양해를 구한 뒤 작업을 수행한다.
+- 온테크 AI 감정 표현은 `server/ai_persona.go`의 `aiMoodCatalog` 60종을 단일 원본으로 유지하고, `agentPlannerSchema`의 `ai_mood.enum` 및 `server/web/messenger.js`의 `aiMoodDisplay`와 항상 1:1 동기화한다. Gemini/Antigravity CLI 호환을 위해 어떤 JSON Schema `enum`에도 빈 문자열 `""`을 넣지 않는다(`"none"` 사용).
+- 사용자별 주기적·예약 작업(`State.AISchedules`, `interval`/`daily`/`weekdays`/`weekly`/`monthly`/`once`, KST 기준)은 암호화 영속 저장·사용자당 최대 20개·최소 간격 5분·본인 소유 격리 및 본인 권한 적용을 유지한다. AI 도구(`schedule.create`/`list`/`update`/`delete`)와 AI 프로필 팝업 관리 UI(`GET/PATCH/DELETE /api/ai/schedules`)를 유지한다.
+- 에이전트 도구(`chat.*`, `location.check_user`, `web.fetch`, `pc.system_info`)는 기존 권한 경계(위치 공유 동의 필수·관리자 우회 금지, `web.fetch` SSRF 차단, `pc.system_info` 관리자 전용)를 유지한다.
+- PC 서버 GitHub 자동 업데이트(`OnTechChatServerAutoUpdate`, 30분 주기, `SHA256SUMS.txt` 검증 후 무인 설치)와 인증함 기본 3시간(`180분`) 보관 정책을 유지한다. Android 앱은 Google Play 스토어 배포 전용을 유지한다.
+- 상세 기능·60종 감정 목록·API·검증 범위는 `docs/server/RELEASE-1.15.56.md`와 `docs/WORK_STATUS.md`를 확인한다.
