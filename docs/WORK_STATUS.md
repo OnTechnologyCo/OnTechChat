@@ -1,3 +1,16 @@
+# 완료 — 2026-12-08 Antigravity CLI 이미지 · PDF · 오디오 · 동영상 첨부 AI 분석 지원 (v1.15.61)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.61` / 트레이 `1.15.61` / Android `1.8.15` (`versionCode 195`).
+- **원인**: `server/ai_media.go`의 `requireCLIImageSupport`가 `antigravity_cli`를 이미지 미지원(`AI_IMAGE_PROVIDER_UNSUPPORTED`)으로 일괄 차단하고 있었음. 실제 `agy.exe`는 작업 폴더 내 이미지·PDF·오디오·동영상을 내장 `read_file` 도구로 권한 확인 없이 직접 시각/미디어 분석할 수 있음을 실측 확인(`EXIT: 0`).
+- **변경 내용** (`server/ai_media.go`, `server/ai_antigravity.go`, `server/cli_bridge.go`, `tray/cli_bridge_windows.go`, `server/ai_antigravity_test.go`, `server/cli_bridge_test.go`, `tray/cli_bridge_test.go`):
+  - `requireCLIImageSupport`에서 `antigravity_cli` 차단을 해제하고, 이미지(`PNG`/`JPEG`/`GIF`/`WebP`/`BMP`), `PDF`, 오디오(`MP3`/`WAV`/`OGG`/`M4A`/`WebM`), 동영상(`MP4`/`WebM`) 첨부를 임시 작업 폴더 `attachments/input-N.<ext>`에 안전하게 준비.
+  - 트레이 로컬 AI CLI 브리지(`POST /run`)에 `input_files`(최대 4개, 합계 20MB, 요청 본문 36MB 한도, 파일명 경로 탐색 차단) 전달을 추가해 Windows 서비스(`LocalService`) + 트레이 브리지 환경에서도 동일하게 동작.
+  - `antigravityInputFilesPromptHint`로 첨부 파일 경로와 `read_file` 분석 지침(및 임시 로컬 경로 비노출 규칙)을 자동 전달.
+  - 생성 이미지 수집(`collectImagesFromScopedDir`, `collectTrayImagesInDir`, `appendValidatedGeneratedImage`)에서 `attachments/` 디렉터리 및 업로드 입력 이미지 SHA-256을 제외해 사용자가 올린 이미지가 AI 생성 이미지로 중복 재전송되지 않도록 차단.
+- **검증 및 배포 파일** (실제 운영 PC에서 `v1.15.61` 서버+트레이 업데이트 후 AI 채팅방 이미지 첨부 응답 확인 필요):
+  - 실제 `agy.exe` 라이브 테스트(초록 단색 PNG → `read_file` 자동 호출 및 `"선명한 초록색 단색으로 채워진 이미지"` 정확 응답 `EXIT: 0`), 서버 단위 테스트 15건(`3.268s`), 트레이 전체 테스트(`2.151s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.61` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.61-x64.exe`: SHA256 `959107c007135b301c7d022c0f0cbdc4dbd6d00e117ce473ec6b5018f23ae6e4`.
+
 # 완료 — 2026-12-08 채팅 입력창 18px 글씨·32px 아이콘 정중앙(0.0px 오차) 정렬 및 줄바꿈 동적 전환 (v1.15.60)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.60` / 트레이 `1.15.60` / Android `1.8.15` (`versionCode 195`).

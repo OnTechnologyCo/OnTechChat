@@ -14,7 +14,6 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,6 +26,7 @@ type aiInputFile struct {
 	MessageID  int64
 	Data       []byte
 	ImagePath  string
+	StageName  string
 	Historical bool
 }
 type aiGeneratedImage struct {
@@ -112,24 +112,38 @@ func (a *App) prepareAIMedia(owner, room string, before int64) (*aiMedia, error)
 		if e != nil || int64(len(data)) != f.Size || hex.EncodeToString(hash[:]) != f.SHA256 {
 			return nil, bad("첨부파일이 변경되었거나 손상되었습니다.")
 		}
-		mime := strings.Split(http.DetectContentType(data), ";")[0]
+		mime := strings.Split(detectUploadMIME(f.Name, data), ";")[0]
 		descriptor := fmt.Sprintf("\n첨부 메시지 #%d · %s · %s\n", in.MessageID, f.Name, mime)
 		switch mime {
 		case "image/png", "image/jpeg", "image/gif", "image/webp":
 			in.Data = data
 			ext := map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}[mime]
-			in.ImagePath = filepath.Join(media.Dir, fmt.Sprintf("input-%d%s", i+1, ext))
+			in.StageName = fmt.Sprintf("input-%d%s", i+1, ext)
+			in.ImagePath = filepath.Join(media.Dir, in.StageName)
 			if e = os.WriteFile(in.ImagePath, data, 0600); e != nil {
 				return nil, e
 			}
 			descriptor += "첨부 이미지가 시각 입력으로 제공됩니다."
+		case "image/bmp", "application/pdf", "audio/mpeg", "audio/wav", "audio/wave", "audio/ogg", "audio/mp4", "audio/webm", "video/mp4", "video/webm":
+			in.Data = data
+			ext := strings.ToLower(filepath.Ext(f.Name))
+			if ext == "" || len(ext) > 8 {
+				ext = map[string]string{
+					"image/bmp": ".bmp", "application/pdf": ".pdf",
+					"audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/wave": ".wav",
+					"audio/ogg": ".ogg", "audio/mp4": ".m4a", "audio/webm": ".webm",
+					"video/mp4": ".mp4", "video/webm": ".webm",
+				}[mime]
+			}
+			in.StageName = fmt.Sprintf("input-%d%s", i+1, ext)
+			descriptor += "첨부 파일이 AI 분석 입력으로 제공됩니다."
 		default:
 			if utf8.Valid(data) && !bytes.ContainsRune(data, 0) && len(data) <= 128<<10 {
 				descriptor += string(data)
 			} else if extracted, ok := extractOfficeXMLText(f.Name, data); ok {
 				descriptor += extracted
 			} else {
-				descriptor += "이 형식/크기는 본문 분석을 지원하지 않습니다. 내용을 읽었다고 주장하지 마세요. 텍스트·코드·CSV·JSON·Markdown(128KB 이하), Office/한글(DOCX/XLSX/PPTX/HWPX), 또는 PNG/JPEG/GIF/WebP 이미지로 보내도록 안내하세요."
+				descriptor += "이 형식/크기는 본문 분석을 지원하지 않습니다. 내용을 읽었다고 주장하지 마세요. 이미지(PNG/JPEG/GIF/WebP/BMP), PDF, 오디오/동영상, 텍스트·코드·CSV·JSON·Markdown(128KB 이하), 또는 Office/한글(DOCX/XLSX/PPTX/HWPX) 문서로 보내도록 안내하세요."
 			}
 		}
 		media.Text += descriptor
@@ -231,6 +245,15 @@ func appendValidatedGeneratedImage(media *aiMedia, data []byte) error {
 		return bad("생성 이미지 형식을 확인하지 못했습니다.")
 	}
 	sum := sha256.Sum256(data)
+	sumHex := hex.EncodeToString(sum[:])
+	for _, in := range media.Inputs {
+		if in.File.SHA256 != "" && strings.EqualFold(in.File.SHA256, sumHex) {
+			return nil
+		}
+		if len(in.Data) > 0 && sha256.Sum256(in.Data) == sum {
+			return nil
+		}
+	}
 	for _, existing := range media.Generated {
 		if sha256.Sum256(existing.Data) == sum {
 			return nil
@@ -336,7 +359,7 @@ func collectImagesFromScopedDir(dir string, media *aiMedia) {
 			return nil
 		}
 		if d.IsDir() {
-			if path != dir && strings.EqualFold(d.Name(), ".system_generated") {
+			if path != dir && (strings.EqualFold(d.Name(), ".system_generated") || strings.EqualFold(d.Name(), "attachments")) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -505,19 +528,86 @@ func (a *App) commitAIMedia(owner, room string, media *aiMedia, fn func(*State, 
 }
 
 func requireCLIImageSupport(ctx context.Context, p AIProviderConfig) error {
-	if p.Type == "claude_cli" || p.Type == "antigravity_cli" {
+	if p.Type == "claude_cli" {
 		if m := mediaFrom(ctx); m != nil {
 			for _, in := range m.Inputs {
 				if in.ImagePath != "" && !in.Historical {
-					if p.Type == "antigravity_cli" {
-						return AIExecutionError{Code: "AI_IMAGE_PROVIDER_UNSUPPORTED", Public: "현재 Antigravity CLI 연결은 이미지 입력을 지원하지 않습니다. Codex 또는 이미지 입력을 지원하는 OpenAI API 모델을 사용하세요."}
-					}
-					return AIExecutionError{Code: "AI_IMAGE_PROVIDER_UNSUPPORTED", Public: "현재 Claude CLI 연결은 이미지 입력을 지원하지 않습니다. Codex 또는 이미지 입력을 지원하는 API 모델을 사용하세요."}
+					return AIExecutionError{Code: "AI_IMAGE_PROVIDER_UNSUPPORTED", Public: "현재 Claude CLI 연결은 이미지 입력을 지원하지 않습니다. Antigravity CLI, Codex 또는 이미지 입력을 지원하는 API 모델을 사용하세요."}
 				}
 			}
 		}
 	}
 	return nil
+}
+
+func safeStageAttachmentName(name string) bool {
+	if name == "" || len(name) > 64 || strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func stageAntigravityInputFiles(workDir string, media *aiMedia) error {
+	if media == nil || strings.TrimSpace(workDir) == "" {
+		return nil
+	}
+	attachDir := filepath.Join(workDir, "attachments")
+	createdDir := false
+	for _, in := range media.Inputs {
+		if in.StageName == "" || len(in.Data) == 0 || !safeStageAttachmentName(in.StageName) {
+			continue
+		}
+		if !createdDir {
+			if err := os.MkdirAll(attachDir, 0700); err != nil {
+				return err
+			}
+			createdDir = true
+		}
+		if err := os.WriteFile(filepath.Join(attachDir, in.StageName), in.Data, 0600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func antigravityInputFilesPromptHint(media *aiMedia) string {
+	if media == nil {
+		return ""
+	}
+	var current, historical []string
+	for _, in := range media.Inputs {
+		if in.StageName == "" || len(in.Data) == 0 || !safeStageAttachmentName(in.StageName) {
+			continue
+		}
+		line := fmt.Sprintf("- attachments/%s (원본 파일명: %s, 유형: %s)", in.StageName, in.File.Name, strings.Split(in.File.MIME, ";")[0])
+		if in.Historical {
+			historical = append(historical, line)
+		} else {
+			current = append(current, line)
+		}
+	}
+	if len(current) == 0 && len(historical) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n[첨부 파일 입력 안내]\n현재 작업 폴더(cwd)의 attachments/ 아래에 사용자가 첨부한 실제 파일이 준비되어 있습니다:\n")
+	for _, l := range current {
+		b.WriteString(l + "\n")
+	}
+	if len(historical) > 0 {
+		b.WriteString("(이전 대화 첨부)\n")
+		for _, l := range historical {
+			b.WriteString(l + "\n")
+		}
+	}
+	b.WriteString("첨부 이미지·PDF·오디오·동영상 내용을 확인하거나 분석·수정 요청에 답할 때는 반드시 read_file(또는 view_file) 도구로 위 경로의 파일을 직접 열어 실제 내용을 확인한 뒤 답변하세요. 절대 임시 로컬 경로(file:///..., C:\\..., attachments/...)를 최종 답변(final)에 노출하지 마세요.")
+	return b.String()
 }
 
 // extractOfficeXMLText extracts bounded plain text from ZIP-based Office/Hangul documents

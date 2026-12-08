@@ -45,11 +45,23 @@ func TestCollectTrayAntigravityImages(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workDir, "dup.png"), pngBytes, 0600); err != nil {
 		t.Fatal(err)
 	}
+	attachDir := filepath.Join(workDir, "attachments")
+	if err := os.MkdirAll(attachDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Uploaded user attachment inside attachments/ must never be collected as a generated image.
+	var userBuf bytes.Buffer
+	userImg := image.NewRGBA(image.Rect(0, 0, 5, 5))
+	userImg.Set(0, 0, color.RGBA{G: 255, A: 255})
+	_ = png.Encode(&userBuf, userImg)
+	if err := os.WriteFile(filepath.Join(attachDir, "input-1.png"), userBuf.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
 
 	out := []byte(`{"event":"init","conversation_id":"` + convID + `"}` + "\n")
-	images := collectTrayAntigravityImages(out, workDir)
+	images := collectTrayAntigravityImages(out, workDir, nil)
 	if len(images) != 1 || images[0].MIME != "image/png" {
-		t.Fatalf("expected 1 deduplicated valid png, got %+v", images)
+		t.Fatalf("expected 1 deduplicated valid png (excluding attachments/), got %+v", images)
 	}
 }
 

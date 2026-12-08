@@ -7,6 +7,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -168,11 +171,20 @@ func TestAntigravityBridgeAndDirectImageCollection(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var gotInputFiles int
 	mockTray := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-OnTech-Bridge-Secret") != secret {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
+		var bridgeReq struct {
+			InputFiles []struct {
+				Name    string `json:"name"`
+				DataB64 string `json:"data_b64"`
+			} `json:"input_files"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&bridgeReq)
+		gotInputFiles = len(bridgeReq.InputFiles)
 		reply := `{"event":"result","result":{"status":"SUCCESS","response":"이미지를 생성했습니다."}}` + "\n"
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -205,15 +217,33 @@ func TestAntigravityBridgeAndDirectImageCollection(t *testing.T) {
 	}
 	regResp.Body.Close()
 
-	// 1. Bridge image collection
-	media := &aiMedia{}
+	// 1. Bridge image collection + input_files forwarding (uploaded input image is excluded from generated output)
+	var userImgBuf bytes.Buffer
+	userImg := image.NewRGBA(image.Rect(0, 0, 5, 5))
+	userImg.Set(0, 0, color.RGBA{B: 255, A: 255})
+	_ = png.Encode(&userImgBuf, userImg)
+	media := &aiMedia{
+		Inputs: []aiInputFile{{
+			File:      Attachment{Name: "upload.png", MIME: "image/png"},
+			Data:      userImgBuf.Bytes(),
+			StageName: "input-1.png",
+		}},
+	}
 	p := AIProviderConfig{ID: "antigravity-cli", Type: "antigravity_cli", Enabled: true, Executable: "agy"}
 	text, _, _, err := runAntigravity(withAIMedia(context.Background(), media), execAICommandRunner{}, p, "default", "low", "고양이 이미지 만들어줘", "")
 	if err != nil || text != "이미지를 생성했습니다." {
 		t.Fatalf("bridge image run failed: text=%q err=%v", text, err)
 	}
+	if gotInputFiles != 1 {
+		t.Fatalf("expected 1 input_file forwarded to bridge, got %d", gotInputFiles)
+	}
 	if len(media.Generated) != 1 || media.Generated[0].MIME != "image/png" {
 		t.Fatalf("expected 1 validated generated image, got %d", len(media.Generated))
+	}
+	// Ensure echoing the uploaded user image as generated is ignored
+	_ = appendValidatedGeneratedImage(media, userImgBuf.Bytes())
+	if len(media.Generated) != 1 {
+		t.Fatalf("uploaded input image must not be appended to Generated, got %d", len(media.Generated))
 	}
 
 	// 2. Direct brain directory collection skips .system_generated and sibling conversations

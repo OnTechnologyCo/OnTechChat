@@ -133,19 +133,34 @@ func TestAntigravityAgentPlannerStructuredOutput(t *testing.T) {
 }
 
 func TestAntigravityImageUnsupportedAndWindowsCandidates(t *testing.T) {
-	ctx := withAIMedia(context.Background(), &aiMedia{Inputs: []aiInputFile{{ImagePath: "sample.png"}}})
-	err := requireCLIImageSupport(ctx, AIProviderConfig{Type: "antigravity_cli"})
+	// Antigravity CLI now supports image inputs via staged attachments/ files + read_file.
+	ctx := withAIMedia(context.Background(), &aiMedia{Inputs: []aiInputFile{{ImagePath: "sample.png", StageName: "input-1.png", Data: []byte("png"), File: Attachment{Name: "sample.png", MIME: "image/png"}}}})
+	if err := requireCLIImageSupport(ctx, AIProviderConfig{Type: "antigravity_cli"}); err != nil {
+		t.Fatalf("antigravity_cli should allow image inputs, got %v", err)
+	}
+	// Claude CLI still blocks non-historical image inputs.
+	err := requireCLIImageSupport(ctx, AIProviderConfig{Type: "claude_cli"})
 	var ae AIExecutionError
 	if !errors.As(err, &ae) || ae.Code != "AI_IMAGE_PROVIDER_UNSUPPORTED" {
-		t.Fatalf("expected AI_IMAGE_PROVIDER_UNSUPPORTED, got %v", err)
+		t.Fatalf("expected AI_IMAGE_PROVIDER_UNSUPPORTED for claude_cli, got %v", err)
 	}
-	// Historical images from earlier turns must not block plain text chat on Antigravity or Claude CLI.
+	// Historical images from earlier turns must not block plain text chat on Claude CLI either.
 	histCtx := withAIMedia(context.Background(), &aiMedia{Inputs: []aiInputFile{{ImagePath: "old.png", Historical: true}}})
-	if err := requireCLIImageSupport(histCtx, AIProviderConfig{Type: "antigravity_cli"}); err != nil {
-		t.Fatalf("historical image should not block text chat on antigravity_cli: %v", err)
-	}
 	if err := requireCLIImageSupport(histCtx, AIProviderConfig{Type: "claude_cli"}); err != nil {
 		t.Fatalf("historical image should not block text chat on claude_cli: %v", err)
+	}
+	// Staging helper writes attachments/input-1.png and builds prompt hint.
+	dir := t.TempDir()
+	m := mediaFrom(ctx)
+	if err := stageAntigravityInputFiles(dir, m); err != nil {
+		t.Fatalf("stageAntigravityInputFiles failed: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "attachments", "input-1.png")); err != nil || string(got) != "png" {
+		t.Fatalf("staged attachment missing: %q %v", string(got), err)
+	}
+	hint := antigravityInputFilesPromptHint(m)
+	if !strings.Contains(hint, "attachments/input-1.png") || !strings.Contains(hint, "read_file") {
+		t.Fatalf("unexpected prompt hint: %s", hint)
 	}
 	if runtime.GOOS == "windows" {
 		found := false

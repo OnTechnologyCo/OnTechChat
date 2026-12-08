@@ -256,13 +256,18 @@ func runAntigravity(ctx context.Context, runner aiCommandRunner, p AIProviderCon
 			return "", nil, "", err
 		}
 	}
-	stdin, err := encodeAntigravityStreamInput(prompt)
-	if err != nil {
-		return "", nil, "", err
-	}
 	execCtx := ctx
 	if p.analysisOnly {
 		execCtx = withAIMedia(ctx, nil)
+	}
+	if !p.analysisOnly {
+		if hint := antigravityInputFilesPromptHint(mediaFrom(execCtx)); hint != "" {
+			prompt += hint
+		}
+	}
+	stdin, err := encodeAntigravityStreamInput(prompt)
+	if err != nil {
+		return "", nil, "", err
 	}
 	workDir := ""
 	_, _, isBridge := parseCLIBridgeExecutable(executable)
@@ -270,6 +275,9 @@ func runAntigravity(ctx context.Context, runner aiCommandRunner, p AIProviderCon
 		if tmpDir, tmpErr := os.MkdirTemp("", "ontech-agy-*"); tmpErr == nil {
 			workDir = tmpDir
 			defer os.RemoveAll(workDir)
+			if stageErr := stageAntigravityInputFiles(workDir, mediaFrom(execCtx)); stageErr != nil {
+				return "", nil, "", AIExecutionError{Code: "AI_ATTACHMENT_STAGE_FAILED", Public: "첨부 파일을 AI 작업 폴더에 준비하지 못했습니다."}
+			}
 		}
 	}
 	runAttempt := func(tryModel, tryEffort string) ([]byte, error) {

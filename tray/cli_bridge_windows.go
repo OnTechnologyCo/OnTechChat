@@ -239,8 +239,12 @@ func (b *trayCLIBridge) handleRun(w http.ResponseWriter, r *http.Request) {
 		Args         []string `json:"args"`
 		Stdin        string   `json:"stdin"`
 		Schema       string   `json:"schema"`
+		InputFiles   []struct {
+			Name    string `json:"name"`
+			DataB64 string `json:"data_b64"`
+		} `json:"input_files"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&in); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 36<<20)).Decode(&in); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -260,6 +264,31 @@ func (b *trayCLIBridge) handleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer os.RemoveAll(workDir)
+	inputHashes := map[[32]byte]struct{}{}
+	if len(in.InputFiles) > 0 {
+		attachDir := filepath.Join(workDir, "attachments")
+		if err := os.MkdirAll(attachDir, 0700); err != nil {
+			http.Error(w, "attach dir failed", http.StatusInternalServerError)
+			return
+		}
+		var totalDecoded int64
+		for i, f := range in.InputFiles {
+			if i >= 4 {
+				break
+			}
+			name := strings.TrimSpace(f.Name)
+			if name == "" || len(name) > 64 || strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
+				continue
+			}
+			raw, decErr := base64.StdEncoding.DecodeString(f.DataB64)
+			if decErr != nil || len(raw) == 0 || totalDecoded+int64(len(raw)) > 20<<20 {
+				continue
+			}
+			totalDecoded += int64(len(raw))
+			inputHashes[sha256.Sum256(raw)] = struct{}{}
+			_ = os.WriteFile(filepath.Join(attachDir, name), raw, 0600)
+		}
+	}
 	args := append([]string(nil), in.Args...)
 	if strings.TrimSpace(in.Schema) != "" {
 		schemaFile := filepath.Join(workDir, "schema.json")
@@ -307,7 +336,7 @@ func (b *trayCLIBridge) handleRun(w http.ResponseWriter, r *http.Request) {
 	}
 	var images []trayGeneratedImage
 	if exitCode == 0 && errMsg == "" && in.ProviderType == "antigravity_cli" {
-		images = collectTrayAntigravityImages(stdout.buf.Bytes(), workDir)
+		images = collectTrayAntigravityImages(stdout.buf.Bytes(), workDir, inputHashes)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	respBody := map[string]any{
@@ -454,7 +483,7 @@ func collectTrayImagesInDir(dir string, seen map[[32]byte]struct{}, out *[]trayG
 			return nil
 		}
 		if d.IsDir() {
-			if path != dir && strings.EqualFold(d.Name(), ".system_generated") {
+			if path != dir && (strings.EqualFold(d.Name(), ".system_generated") || strings.EqualFold(d.Name(), "attachments")) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -491,8 +520,11 @@ func collectTrayImagesInDir(dir string, seen map[[32]byte]struct{}, out *[]trayG
 	})
 }
 
-func collectTrayAntigravityImages(out []byte, workDir string) []trayGeneratedImage {
+func collectTrayAntigravityImages(out []byte, workDir string, excludeHashes map[[32]byte]struct{}) []trayGeneratedImage {
 	seen := map[[32]byte]struct{}{}
+	for h := range excludeHashes {
+		seen[h] = struct{}{}
+	}
 	var images []trayGeneratedImage
 	profile := strings.TrimSpace(os.Getenv("USERPROFILE"))
 	if profile == "" {

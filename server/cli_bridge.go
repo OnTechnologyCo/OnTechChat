@@ -188,16 +188,41 @@ func runViaCLIBridge(ctx context.Context, providerType string, args []string, st
 		}
 		cleanArgs = append(cleanArgs, args[i])
 	}
+	type bridgeInputFile struct {
+		Name    string `json:"name"`
+		DataB64 string `json:"data_b64"`
+	}
+	var inputFiles []bridgeInputFile
+	if providerType == "antigravity_cli" {
+		if media := mediaFrom(ctx); media != nil {
+			var totalBytes int64
+			for _, in := range media.Inputs {
+				if len(inputFiles) >= 4 || in.StageName == "" || len(in.Data) == 0 || !safeStageAttachmentName(in.StageName) {
+					continue
+				}
+				if totalBytes+int64(len(in.Data)) > 20<<20 {
+					break
+				}
+				totalBytes += int64(len(in.Data))
+				inputFiles = append(inputFiles, bridgeInputFile{
+					Name:    in.StageName,
+					DataB64: base64.StdEncoding.EncodeToString(in.Data),
+				})
+			}
+		}
+	}
 	payload, err := json.Marshal(struct {
-		ProviderType string   `json:"provider_type"`
-		Args         []string `json:"args"`
-		Stdin        string   `json:"stdin"`
-		Schema       string   `json:"schema,omitempty"`
+		ProviderType string            `json:"provider_type"`
+		Args         []string          `json:"args"`
+		Stdin        string            `json:"stdin"`
+		Schema       string            `json:"schema,omitempty"`
+		InputFiles   []bridgeInputFile `json:"input_files,omitempty"`
 	}{
 		ProviderType: providerType,
 		Args:         cleanArgs,
 		Stdin:        stdin,
 		Schema:       schemaContent,
+		InputFiles:   inputFiles,
 	})
 	if err != nil {
 		return nil, nil, err
