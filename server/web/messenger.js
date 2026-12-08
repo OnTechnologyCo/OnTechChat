@@ -243,7 +243,23 @@ function renderMessage(m){const mine=m.user_id===currentUser?.id,aiAuthor=curren
  if(m.kind==='auth'){box=mailMessageCard(m);}
  else if(m.kind==='location_request'){box=locationRequestCard(m);}
  else if(m.kind==='location'){box=locationCard(m);}
- else if(m.kind==='file'&&m.file){const f=m.file;box=el('div','bubble file-card');box.append(el('div','file-name',f.name),el('div','file-meta',byteText(f.size)));if(/^image\/(png|jpeg|gif|webp)(;|$)/.test(f.mime)){const img=el('img','thumbnail');img.alt=f.name;img.loading='lazy';img.src=`/api/files/${f.id}?inline=1`;img.addEventListener('click',()=>preview(f).catch(e=>toast(e.message)));box.append(img);}const controls=el('div','file-actions'),a=el('a','','다운로드');a.href=`/api/files/${f.id}`;a.download=f.name;controls.append(a);if(/^(image\/(png|jpeg|gif|webp)|application\/pdf|text\/plain)(;|$)/.test(f.mime))controls.append(action('미리보기',()=>preview(f)));box.append(controls);}
+ else if(m.kind==='file'&&m.file){
+  const f=m.file;box=el('div','bubble file-card');
+  const badge=typeof window.ontechFileTypeBadge==='function'?window.ontechFileTypeBadge(f.name,f.mime):{icon:'📎',ext:'FILE'};
+  const head=el('div','file-head');
+  head.append(el('span','file-type-chip',badge.icon+' '+badge.ext),el('div','file-name',f.name));
+  box.append(head,el('div','file-meta',byteText(f.size)));
+  if(/^image\/(png|jpeg|gif|webp|bmp)(;|$)/.test(f.mime)){
+   const img=el('img','thumbnail');img.alt=f.name;img.loading='lazy';img.src=`/api/files/${f.id}?inline=1`;img.addEventListener('click',()=>preview(f).catch(e=>toast(e.message)));box.append(img);
+  }else if(/^video\/(mp4|webm)(;|$)/.test(f.mime)){
+   const vid=el('video','file-video');vid.controls=true;vid.preload='metadata';vid.src=`/api/files/${f.id}?inline=1`;box.append(vid);
+  }else if(/^audio\/(mpeg|wav|wave|ogg|mp4|webm)(;|$)/.test(f.mime)){
+   const aud=el('audio','file-audio');aud.controls=true;aud.preload='metadata';aud.src=`/api/files/${f.id}?inline=1`;box.append(aud);
+  }
+  const controls=el('div','file-actions'),a=el('a','','다운로드');a.href=`/api/files/${f.id}`;a.download=f.name;controls.append(a);
+  if(/^(image\/(png|jpeg|gif|webp|bmp)|video\/(mp4|webm)|audio\/(mpeg|wav|wave|ogg|mp4|webm)|application\/(pdf|json|xml)|text\/(plain|csv|markdown|xml))(;|$)/.test(f.mime))controls.append(action('미리보기',()=>preview(f)));
+  box.append(controls);
+ }
  else box=el('div','bubble'+(['expired','deleted'].includes(m.kind)?' deleted':''),m.kind==='deleted'?'삭제된 메시지':m.kind==='expired'?'보관 시간이 만료된 메시지':m.text);
  if(aiAuthor&&m.kind==='text')linkifyWebSources(box,m.text||'');
  const info=el('span','message-info');if(mine&&m.unread_count>0)info.append(el('span','read-count',String(m.unread_count)));info.append(el('time','',new Date(m.created_at*1000).toLocaleTimeString('ko-KR',{hour:'numeric',minute:'2-digit'})));
@@ -418,7 +434,7 @@ async function deleteListedRoom(room,button,body){
  }catch(e){if(currentUser?.id===viewer)toast(e.message);}finally{button.disabled=false;}
 }
 function showNewGroup(){const body=dialog('새 그룹 대화'),form=el('form');const[label,name]=field('채팅방 이름');name.maxLength=80;const selected=new Set(),pick=el('div','friend-select');for(const u of friendList.filter(u=>u.id!==currentUser.id&&!u.disabled)){const row=el('label','friend-check'),check=el('input');check.type='checkbox';check.setAttribute('aria-label',shownName(u));check.addEventListener('change',()=>{if(check.checked)selected.add(u.username);else selected.delete(u.username);});row.append(check,avatarNode(u,'small'),el('span','',shownName(u)));if(u.role==='admin')row.append(el('span','role-tag','관리자'));pick.append(row);}const button=el('button','primary wide','그룹 대화 시작');button.type='submit';form.append(label,el('p','dialog-note','함께 대화할 친구를 선택하세요. 초대된 친구는 이 방의 기존 대화도 볼 수 있습니다.'),pick);addFormError(form);form.append(button);form.addEventListener('submit',async e=>{e.preventDefault();if(!name.value.trim()){formError(form,'채팅방 이름을 입력하세요.');return;}button.disabled=true;try{const r=await api('/rooms','POST',{name:name.value.trim(),members:[...selected]});$('dialog').close();await refreshRooms();switchTab('chats',false);await selectRoom(roomList.find(v=>v.id===r.id));}catch(err){formError(form,err.message);}finally{button.disabled=false;}});body.append(form);}
-function sizeComposer(){const t=$('message-text');t.style.height='auto';t.style.height=Math.min(t.scrollHeight,110)+'px';}
+function sizeComposer(){const t=$('message-text');t.style.height='36px';t.style.height=Math.min(Math.max(t.scrollHeight,36),120)+'px';}
 const aiModel=id=>aiCatalog.models.find(m=>m.id===id);
 const effectiveAIModel=room=>aiModel(room?.ai_model_id)||aiModel(aiCatalog.default_model_id)||aiCatalog.models[0]||null;
 const aiEffortLabel=v=>v==='provider_default'?'제공자 기본값':v;

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -157,5 +158,57 @@ func TestAIAttachmentUploadClearAndAssets(t *testing.T) {
 		if res.StatusCode != 200 {
 			t.Fatalf("asset missing %s: %d", path, res.StatusCode)
 		}
+	}
+}
+
+func TestExpandedFileMIMEInlineAndOfficeExtraction(t *testing.T) {
+	// 1. detectUploadMIME refines ZIP/office, media, and text formats safely
+	var docxBuf bytes.Buffer
+	zw := zip.NewWriter(&docxBuf)
+	w, err := zw.Create("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte(`<w:document><w:body><w:p><w:r><w:t>온테크 주간 보고서</w:t></w:r></w:p></w:body></w:document>`))
+	_ = zw.Close()
+
+	if got := detectUploadMIME("report.docx", docxBuf.Bytes()); got != "application/vnd.openxmlformats-officedocument.wordprocessingml.document" {
+		t.Fatalf("docx MIME = %q", got)
+	}
+	if got := detectUploadMIME("notes.md", []byte("# 제목\n내용")); !strings.HasPrefix(got, "text/markdown") {
+		t.Fatalf("md MIME = %q", got)
+	}
+	if got := detectUploadMIME("data.json", []byte(`{"ok":true}`)); !strings.HasPrefix(got, "application/json") {
+		t.Fatalf("json MIME = %q", got)
+	}
+	if got := detectUploadMIME("clip.mp4", []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'}); got != "video/mp4" {
+		t.Fatalf("mp4 MIME = %q", got)
+	}
+
+	// 2. safeInline allows safe media/docs/data and strictly blocks HTML/SVG XSS
+	for _, allowed := range []string{"image/png", "image/bmp", "video/mp4", "audio/mpeg", "application/pdf", "application/json; charset=utf-8", "text/csv; charset=utf-8", "text/markdown; charset=utf-8"} {
+		if !safeInline(allowed) {
+			t.Fatalf("expected safeInline(%q) = true", allowed)
+		}
+	}
+	for _, blocked := range []string{"text/html", "text/html; charset=utf-8", "image/svg+xml", "application/javascript", "application/octet-stream"} {
+		if safeInline(blocked) {
+			t.Fatalf("expected safeInline(%q) = false", blocked)
+		}
+	}
+
+	// 3. Office/Hangul XML extraction
+	text, ok := extractOfficeXMLText("report.docx", docxBuf.Bytes())
+	if !ok || !strings.Contains(text, "온테크 주간 보고서") {
+		t.Fatalf("docx extract failed: ok=%v text=%q", ok, text)
+	}
+	var hwpxBuf bytes.Buffer
+	hz := zip.NewWriter(&hwpxBuf)
+	hw, _ := hz.Create("Contents/section0.xml")
+	_, _ = hw.Write([]byte(`<hs:sec><hp:p><hp:t>한글 문서 테스트</hp:t></hp:p></hs:sec>`))
+	_ = hz.Close()
+	hText, hOK := extractOfficeXMLText("sample.hwpx", hwpxBuf.Bytes())
+	if !hOK || !strings.Contains(hText, "한글 문서 테스트") {
+		t.Fatalf("hwpx extract failed: ok=%v text=%q", hOK, hText)
 	}
 }

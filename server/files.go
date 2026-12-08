@@ -142,7 +142,7 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request, u User) {
 		fail(w, bad("요청에는 파일 한 개만 포함할 수 있습니다."))
 		return
 	}
-	file := Attachment{ID: randomID(), RoomID: roomID, UserID: u.ID, Name: name, MIME: http.DetectContentType(prefix), Size: size, SHA256: hex.EncodeToString(hash.Sum(nil)), Created: now()}
+	file := Attachment{ID: randomID(), RoomID: roomID, UserID: u.ID, Name: name, MIME: detectUploadMIME(name, prefix), Size: size, SHA256: hex.EncodeToString(hash.Sum(nil)), Created: now()}
 	dest := filepath.Join(dir, file.ID)
 	if e = os.Rename(tempName, dest); e != nil {
 		fail(w, e)
@@ -168,9 +168,119 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request, u User) {
 	a.changed(roomID)
 	respond(w, 201, map[string]any{"message": message, "file": file})
 }
+func detectUploadMIME(name string, prefix []byte) string {
+	detected := strings.TrimSpace(http.DetectContentType(prefix))
+	base := strings.ToLower(strings.TrimSpace(strings.Split(detected, ";")[0]))
+	ext := strings.ToLower(filepath.Ext(name))
+	// Refine ZIP-based containers and generic binary/text sniffs using safe extension hints.
+	// Never promote active web scripts/HTML/SVG to inline MIME types.
+	switch ext {
+	case ".docx":
+		if base == "application/zip" || base == "application/octet-stream" {
+			return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+		}
+	case ".xlsx":
+		if base == "application/zip" || base == "application/octet-stream" {
+			return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+		}
+	case ".pptx":
+		if base == "application/zip" || base == "application/octet-stream" {
+			return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+		}
+	case ".hwpx":
+		if base == "application/zip" || base == "application/octet-stream" {
+			return "application/vnd.hancom.hwpx"
+		}
+	case ".hwp":
+		if base == "application/octet-stream" {
+			return "application/x-hwp"
+		}
+	case ".doc":
+		if base == "application/octet-stream" {
+			return "application/msword"
+		}
+	case ".xls":
+		if base == "application/octet-stream" {
+			return "application/vnd.ms-excel"
+		}
+	case ".ppt":
+		if base == "application/octet-stream" {
+			return "application/vnd.ms-powerpoint"
+		}
+	case ".mp4", ".m4v":
+		if base == "application/octet-stream" || base == "video/mp4" {
+			return "video/mp4"
+		}
+	case ".webm":
+		if base == "application/octet-stream" || base == "video/webm" {
+			return "video/webm"
+		}
+	case ".mov":
+		if base == "application/octet-stream" {
+			return "video/quicktime"
+		}
+	case ".mkv":
+		if base == "application/octet-stream" {
+			return "video/x-matroska"
+		}
+	case ".mp3":
+		if base == "application/octet-stream" || base == "audio/mpeg" {
+			return "audio/mpeg"
+		}
+	case ".m4a":
+		if base == "application/octet-stream" || base == "video/mp4" {
+			return "audio/mp4"
+		}
+	case ".wav":
+		if base == "application/octet-stream" || base == "audio/wave" || base == "audio/wav" {
+			return "audio/wav"
+		}
+	case ".ogg":
+		if base == "application/octet-stream" || base == "application/ogg" {
+			return "audio/ogg"
+		}
+	case ".flac":
+		if base == "application/octet-stream" {
+			return "audio/flac"
+		}
+	case ".csv":
+		if base == "text/plain" {
+			return "text/csv; charset=utf-8"
+		}
+	case ".md", ".markdown":
+		if base == "text/plain" {
+			return "text/markdown; charset=utf-8"
+		}
+	case ".json":
+		if base == "text/plain" {
+			return "application/json; charset=utf-8"
+		}
+	case ".xml":
+		if base == "text/plain" || base == "text/xml" {
+			return "application/xml; charset=utf-8"
+		}
+	case ".7z":
+		if base == "application/octet-stream" {
+			return "application/x-7z-compressed"
+		}
+	case ".rar":
+		if base == "application/octet-stream" {
+			return "application/x-rar-compressed"
+		}
+	case ".heic", ".heif":
+		if base == "application/octet-stream" {
+			return "image/heic"
+		}
+	}
+	return detected
+}
 func safeInline(m string) bool {
-	switch strings.Split(m, ";")[0] {
-	case "image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf", "text/plain":
+	switch strings.ToLower(strings.TrimSpace(strings.Split(m, ";")[0])) {
+	case "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp",
+		"video/mp4", "video/webm",
+		"audio/mpeg", "audio/wav", "audio/wave", "audio/ogg", "audio/mp4", "audio/webm",
+		"application/pdf", "application/json", "application/xml",
+		"text/plain", "text/csv", "text/markdown", "text/xml":
 		return true
 	}
 	return false

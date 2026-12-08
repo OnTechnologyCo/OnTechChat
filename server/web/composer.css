@@ -1,22 +1,47 @@
-/* 첨부 미리보기와 전송 대기를 포함한 공통 입력창 */
-#message-form.composer{padding:8px 14px calc(8px + min(env(safe-area-inset-bottom,0px),24px));border:0;background:transparent;display:block}
+/* 한 줄 통합 입력창 + 다양한 파일 첨부 메뉴 */
+#message-form.composer{padding:6px 14px calc(6px + min(env(safe-area-inset-bottom,0px),24px));border:0;background:transparent;display:block}
 .ontech-native #message-form.composer{padding-bottom:6px}
-.composer-box{width:100%;max-width:920px;margin:0 auto;background:#fff;border:1px solid #cbd5e1;border-radius:24px;box-shadow:0 4px 16px rgba(15,23,42,.07);overflow:hidden;transition:border-color .16s ease,box-shadow .16s ease}
+.composer-wrap{position:relative;width:100%;max-width:920px;margin:0 auto}
+.composer-box{width:100%;background:#fff;border:1px solid #cbd5e1;border-radius:24px;box-shadow:0 4px 16px rgba(15,23,42,.07);overflow:hidden;transition:border-color .16s ease,box-shadow .16s ease,background-color .16s ease}
 .composer-box:focus-within{border-color:#60a5fa;box-shadow:0 6px 20px rgba(37,99,235,.14)}
-#message-form textarea{display:block;width:100%;min-height:42px;max-height:124px;margin:0;padding:12px 16px 5px;border:0;border-radius:0;background:transparent;font-size:14px;line-height:1.6;resize:none;box-shadow:none}
-.composer-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 9px 8px}
-#message-form .attach-button{display:flex;align-items:center;justify-content:center;width:36px;min-width:36px;height:36px;border-radius:50%;font-size:24px;color:#475569;background:#f1f5f9}
+.composer-box.drag-over{border-color:#2563eb;background:#eff6ff;box-shadow:0 0 0 3px rgba(37,99,235,.16)}
+.composer-row{display:flex;align-items:flex-end;gap:6px;padding:5px 7px}
+#message-form textarea{display:block;flex:1;min-width:0;width:auto;min-height:36px;max-height:120px;margin:0;padding:7px 4px;border:0;border-radius:0;background:transparent;font-size:14px;line-height:1.5;resize:none;box-shadow:none;overflow-y:auto}
+#message-form textarea:focus{outline:none}
+#message-form .attach-button{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:36px;min-width:36px;height:36px;padding:0;border:0;border-radius:50%;font-size:22px;line-height:1;color:#475569;background:#f1f5f9;transition:transform .16s ease,background-color .16s ease,color .16s ease}
 #message-form .attach-button:hover{background:#e2e8f0;color:#2563eb}
-#message-form .primary{display:flex;align-items:center;justify-content:center;width:38px;min-width:38px;height:38px;padding:0;border-radius:50%;background:linear-gradient(135deg,#2563eb 0%,#3b82f6 100%);color:#fff;box-shadow:0 3px 10px rgba(37,99,235,.3)}
-#message-form .primary svg{width:20px;height:20px;stroke:currentColor;stroke-width:2.2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#message-form .attach-button.open{transform:rotate(45deg);background:#dbeafe;color:#1d4ed8}
+#message-form .primary{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:36px;min-width:36px;height:36px;padding:0;border-radius:50%;background:linear-gradient(135deg,#2563eb 0%,#3b82f6 100%);color:#fff;box-shadow:0 3px 10px rgba(37,99,235,.3)}
+#message-form .primary svg{width:19px;height:19px;stroke:currentColor;stroke-width:2.2;fill:none;stroke-linecap:round;stroke-linejoin:round}
 #message-form .primary:disabled{opacity:.38;cursor:default;box-shadow:none}
 #message-form .sending{opacity:.55}
-.attachment-drafts{display:flex;gap:9px;overflow-x:auto;max-width:100%;padding:12px 12px 4px;overscroll-behavior-x:contain}
-.attachment-draft{position:relative;flex:0 0 auto;border:1px solid #e2e8f0;background:#f8fafc;border-radius:14px;padding:7px;width:88px}
-.attachment-preview{display:block;width:72px;height:60px;object-fit:cover;border-radius:9px;background:#e2e8f0}
-.attachment-name{display:block;max-width:100%;margin-top:4px;font-size:10px;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#334155;font-weight:550}
-.attachment-size{display:block;font-size:9px;color:#64748b;line-height:1.4}
-#message-form .attachment-remove{position:absolute;top:3px;right:3px;display:flex;align-items:center;justify-content:center;width:23px;height:23px;padding:0;border-radius:50%;background:#fff;color:#0f172a;font-size:17px;border:1px solid #cbd5e1;box-shadow:0 2px 6px rgba(15,23,42,.12)}
-.attachment-file-icon{display:flex;align-items:center;justify-content:center;height:60px;font-size:30px;color:#64748b}
-.composer-status{margin:0;padding:3px 14px 9px;color:#b45309;font-size:11.5px;line-height:1.5;overflow-wrap:anywhere}
-@media(max-width:760px){#message-form.composer{padding-left:8px;padding-right:8px}.composer-box{border-radius:22px}#message-form textarea{font-size:14px}.attachment-drafts{padding-top:10px}}
+.attach-menu{position:absolute;left:0;bottom:calc(100% + 8px);z-index:40;width:min(360px,100%);padding:10px;background:#ffffff;border:1px solid #cbd5e1;border-radius:18px;box-shadow:0 12px 32px rgba(15,23,42,.16);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.attach-menu[hidden]{display:none}
+.attach-menu-item{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:10px 6px;border:1px solid #e2e8f0;border-radius:13px;background:#f8fafc;color:#0f172a;font-size:12px;font-weight:650;line-height:1.25;text-align:center;cursor:pointer;transition:background-color .14s ease,border-color .14s ease,transform .12s ease}
+.attach-menu-item:hover{background:#eff6ff;border-color:#93c5fd;color:#1d4ed8}
+.attach-menu-item:active{transform:scale(.97)}
+.attach-menu-icon{font-size:21px;line-height:1}
+.attach-menu-sub{font-size:10px;font-weight:450;color:#64748b;line-height:1.2}
+.attachment-drafts{display:flex;gap:8px;overflow-x:auto;max-width:100%;padding:10px 10px 4px;border-bottom:1px solid #f1f5f9;overscroll-behavior-x:contain}
+.attachment-drafts[hidden]{display:none}
+.attachment-draft{position:relative;flex:0 0 auto;border:1px solid #e2e8f0;background:#f8fafc;border-radius:13px;padding:6px;width:88px}
+.attachment-preview{display:block;width:74px;height:56px;object-fit:cover;border-radius:8px;background:#e2e8f0}
+.attachment-file-badge{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:56px;border-radius:8px;background:#eef2ff;color:#334155}
+.attachment-file-badge .attachment-file-emoji{font-size:22px;line-height:1}
+.attachment-file-badge .attachment-file-ext{font-size:9.5px;font-weight:750;letter-spacing:.03em;color:#4338ca;text-transform:uppercase}
+.attachment-name{display:block;max-width:100%;margin-top:4px;font-size:10px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#334155;font-weight:550}
+.attachment-size{display:block;font-size:9px;color:#64748b;line-height:1.35}
+#message-form .attachment-remove{position:absolute;top:2px;right:2px;display:flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border-radius:50%;background:#fff;color:#0f172a;font-size:16px;border:1px solid #cbd5e1;box-shadow:0 2px 6px rgba(15,23,42,.12)}
+.composer-status{margin:0;padding:2px 14px 8px;color:#b45309;font-size:11.5px;line-height:1.45;overflow-wrap:anywhere}
+@media(max-width:760px){
+  #message-form.composer{padding:5px 8px calc(5px + min(env(safe-area-inset-bottom,0px),24px))}
+  .composer-box{border-radius:22px}
+  .composer-row{padding:4px 6px;gap:5px}
+  #message-form textarea{font-size:14px;padding:7px 2px}
+  .attach-menu{width:100%;grid-template-columns:repeat(3,minmax(0,1fr));padding:8px;gap:5px}
+  .attach-menu-item{padding:9px 4px;font-size:11.5px}
+  .attachment-drafts{padding:8px 8px 4px}
+}
+@media(max-width:340px){
+  .attach-menu{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

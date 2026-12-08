@@ -148,9 +148,13 @@ body{letter-spacing:-.018em}
 .auth-card small{margin-top:10px;color:#64748b;max-width:260px}
 
 .file-card{max-width:300px;padding:13px 14px}
-.file-name{font-size:13.5px;font-weight:650}
+.file-head{display:flex;align-items:center;gap:7px;margin-bottom:2px}
+.file-type-chip{flex-shrink:0;display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;background:#eef2ff;color:#4338ca;font-size:10.5px;font-weight:750;line-height:1.3}
+.file-name{font-size:13.5px;font-weight:650;overflow-wrap:anywhere}
 .file-meta{font-size:10.5px;color:#64748b}
 .thumbnail{width:210px;max-width:100%;max-height:260px;border-radius:11px;object-fit:cover;margin:8px 0}
+.file-video{display:block;width:240px;max-width:100%;max-height:220px;border-radius:11px;margin:8px 0;background:#0f172a}
+.file-audio{display:block;width:240px;max-width:100%;height:38px;margin:8px 0}
 .file-actions{font-size:11.5px;display:flex;gap:10px;align-items:center;margin-top:9px}
 .file-actions button{font-size:11px;padding:5px 10px}
 .file-actions a{color:#2563eb;font-weight:600}

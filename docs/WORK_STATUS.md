@@ -1,3 +1,18 @@
+# 완료 — 2026-12-08 채팅 입력창 한 줄 통합 및 다양한 파일 첨부 메뉴·미리보기·AI Office 문서 분석 확대 (v1.15.57)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.57` / 트레이 `1.15.57` / Android `1.8.15` (`versionCode 195` — 웹 UI 서버 제공으로 앱 재설치 없이 즉시 반영).
+- **1) 입력창 한 줄 통합 (`+` 버튼 · 텍스트 입력 · 전송 버튼 같은 줄 배치)** (`server/web/index.html`, `server/web/composer.css`, `server/web/messenger.js`):
+  - 기존 2줄 구조(`textarea` 아래 `.composer-tools` 줄)를 단일 `.composer-row` 플렉스 행(`+` 좌측 · `textarea` 중앙 가변 · `↑` 우측)으로 통합해 모바일·데스크톱 하단 공간 효율 개선(`min-height: 36px`, 여러 줄 입력 시 자동 확장).
+- **2) `+` 첨부 파일 기능 확대 및 다양한 형식 지원** (`server/web/composer.js`, `server/web/composer.css`, `server/web/messenger.js`, `server/web/app.js`, `server/files.go`, `server/app.go`, `server/ai_media.go`):
+  - `+` 클릭 시 6개 카테고리 팝오버 메뉴 제공: **사진·이미지**, **동영상**, **오디오**, **문서·오피스**(PDF·Word·Excel·PowerPoint·한글 HWP/HWPX·텍스트·CSV·Markdown), **압축·코드**(ZIP·7z·RAR·JSON·XML·소스코드), **모든 파일**(형식 제한 없음).
+  - PC 웹 **드래그 앤 드롭** 및 **클립보드 붙여넣기(Ctrl+V)** 첨부 추가. 일반 채팅방 1회 대기 첨부 상한 `4개 → 10개` 확대(AI 방은 4개 유지), 파일 유형별 아이콘·확장자 배지 표시.
+  - 서버 `detectUploadMIME` 확장 및 `safeInline` 확대(MP4/WebM 동영상, MP3/WAV/OGG/M4A 오디오, BMP, CSV/Markdown/JSON/XML 미리보기·인라인 재생 지원; HTML/SVG 인라인 XSS 차단 유지), CSP `media-src 'self' blob:` 추가.
+  - AI 대화방 첨부 분석(`server/ai_media.go`)에서 일반 텍스트/코드 상한 `64KB → 128KB` 확대 및 `.docx`/`.xlsx`/`.pptx`/`.hwpx` Office·한글 ZIP-XML 본문 텍스트 자동 추출(zip-bomb 상한 적용) 추가.
+- **검증 및 배포 파일** (실제 브라우저·Android 기기 화면에서 입력창 레이아웃과 파일 선택·동영상/오디오 재생 확인 필요):
+  - `server` 테스트(`TestExpandedFileMIMEInlineAndOfficeExtraction`, `TestAIAttachment*`, `TestAISchedule*`, `TestAIMood*` 9건 `2.145s`) 및 `node --check` (`composer.js`, `messenger.js`, `app.js`) 통과.
+  - `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.57` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.57-x64.exe`: SHA256 `50f9ca94853650888317cd6f2140466a367932e9f4181262c73138458fc6b863`.
+
 # 완료 — 2026-12-07 온테크 AI 사용자별 주기적·예약 작업 자동 실행 및 60종 풍부한 감정 표현 확장 (v1.15.56)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.56` / 트레이 `1.15.56` / Android `1.8.15` (`versionCode 195`).

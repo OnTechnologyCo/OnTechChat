@@ -1,11 +1,13 @@
 package server
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -122,10 +124,12 @@ func (a *App) prepareAIMedia(owner, room string, before int64) (*aiMedia, error)
 			}
 			descriptor += "첨부 이미지가 시각 입력으로 제공됩니다."
 		default:
-			if utf8.Valid(data) && !bytes.ContainsRune(data, 0) && len(data) <= 64<<10 {
+			if utf8.Valid(data) && !bytes.ContainsRune(data, 0) && len(data) <= 128<<10 {
 				descriptor += string(data)
+			} else if extracted, ok := extractOfficeXMLText(f.Name, data); ok {
+				descriptor += extracted
 			} else {
-				descriptor += "이 형식/크기는 본문 분석을 지원하지 않습니다. 내용을 읽었다고 주장하지 마세요. 텍스트 파일(64KB 이하) 또는 PNG/JPEG/GIF/WebP로 보내도록 안내하세요."
+				descriptor += "이 형식/크기는 본문 분석을 지원하지 않습니다. 내용을 읽었다고 주장하지 마세요. 텍스트·코드·CSV·JSON·Markdown(128KB 이하), Office/한글(DOCX/XLSX/PPTX/HWPX), 또는 PNG/JPEG/GIF/WebP 이미지로 보내도록 안내하세요."
 			}
 		}
 		media.Text += descriptor
@@ -514,4 +518,83 @@ func requireCLIImageSupport(ctx context.Context, p AIProviderConfig) error {
 		}
 	}
 	return nil
+}
+
+// extractOfficeXMLText extracts bounded plain text from ZIP-based Office/Hangul documents
+// (.docx, .xlsx, .pptx, .hwpx) with strict zip-bomb limits.
+func extractOfficeXMLText(filename string, data []byte) (string, bool) {
+	ext := strings.ToLower(filepath.Ext(filename))
+	switch ext {
+	case ".docx", ".xlsx", ".pptx", ".hwpx":
+	default:
+		return "", false
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return "", false
+	}
+	const (
+		maxEntries   = 64
+		maxTotalXML  = 2 << 20
+		maxTextBytes = 64 << 10
+	)
+	var out strings.Builder
+	var totalXML int64
+	inspected := 0
+	for _, f := range zr.File {
+		if inspected >= maxEntries || totalXML >= maxTotalXML || out.Len() >= maxTextBytes {
+			break
+		}
+		name := strings.ToLower(strings.ReplaceAll(f.Name, "\\", "/"))
+		match := false
+		switch ext {
+		case ".docx":
+			match = name == "word/document.xml" || (strings.HasPrefix(name, "word/header") && strings.HasSuffix(name, ".xml")) || (strings.HasPrefix(name, "word/footer") && strings.HasSuffix(name, ".xml"))
+		case ".xlsx":
+			match = name == "xl/sharedstrings.xml" || (strings.HasPrefix(name, "xl/worksheets/sheet") && strings.HasSuffix(name, ".xml"))
+		case ".pptx":
+			match = strings.HasPrefix(name, "ppt/slides/slide") && strings.HasSuffix(name, ".xml")
+		case ".hwpx":
+			match = strings.HasPrefix(name, "contents/section") && strings.HasSuffix(name, ".xml")
+		}
+		if !match {
+			continue
+		}
+		inspected++
+		rc, err := f.Open()
+		if err != nil {
+			continue
+		}
+		remaining := maxTotalXML - totalXML
+		raw, _ := io.ReadAll(io.LimitReader(rc, remaining))
+		_ = rc.Close()
+		totalXML += int64(len(raw))
+		dec := xml.NewDecoder(bytes.NewReader(raw))
+		for out.Len() < maxTextBytes {
+			tok, err := dec.Token()
+			if err != nil {
+				break
+			}
+			switch t := tok.(type) {
+			case xml.CharData:
+				txt := strings.TrimSpace(string(t))
+				if txt != "" {
+					if out.Len() > 0 {
+						out.WriteByte(' ')
+					}
+					out.WriteString(txt)
+				}
+			case xml.EndElement:
+				local := strings.ToLower(t.Name.Local)
+				if local == "p" || local == "row" || local == "tr" {
+					out.WriteByte('\n')
+				}
+			}
+		}
+	}
+	result := strings.TrimSpace(out.String())
+	if result == "" {
+		return "", false
+	}
+	return result, true
 }
