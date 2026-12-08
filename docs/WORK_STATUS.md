@@ -1,3 +1,13 @@
+# 완료 — 2026-12-08 채팅 입력창 SVG 아이콘·17px 픽셀 정렬 및 엔터 줄내림·버튼 전송 전환 (v1.15.59)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.59` / 트레이 `1.15.59` / Android `1.8.15` (`versionCode 195`).
+- **변경 내용** (`server/web/index.html`, `server/web/composer.css`, `server/web/messenger.js`, `server/web/app.js`):
+  - 좌측 `+` 버튼의 전각 텍스트(`＋`)를 정중앙 정렬 SVG `+` 아이콘(`18px`)으로 교체하고, 좌우 버튼(`34×34px`)과 입력창(`font-size: 17px`, `line-height: 24px`, 상하 패딩 `5px` = 정확히 `34px`)의 높이와 중심선을 1:1 일치.
+  - `app.js`의 엔터 자동 전송 핸들러를 제거하고 `textarea`에 `enterkeyhint="enter"`를 추가해, 모바일·PC 모두 **엔터 = 줄내림**, **전송 버튼(`↑`) = 전송**으로 동작하도록 변경.
+- **검증 및 배포 파일**:
+  - `node --check` (`app.js`, `messenger.js`) 및 `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.59` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.59-x64.exe`: SHA256 `faa4f4fbaf60ee3e5d16356d242a5a943e693900cb5814c9ed3491d2b377d32e`.
+
 # 완료 — 2026-12-08 채팅 입력창 글씨 크기 확대(16px) 및 아이콘 비율 균형 조정 (v1.15.58)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.58` / 트레이 `1.15.58` / Android `1.8.15` (`versionCode 195`).
