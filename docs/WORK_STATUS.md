@@ -1,3 +1,14 @@
+# 완료 — 2026-12-08 채팅 입력창 글씨 크기 확대(16px) 및 아이콘 비율 균형 조정 (v1.15.58)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.58` / 트레이 `1.15.58` / Android `1.8.15` (`versionCode 195`).
+- **변경 내용** (`server/web/composer.css`, `server/web/messenger.js`, `server/web/index.html`):
+  - 한 줄 입력창(`textarea` 및 `placeholder`)의 글꼴 크기를 `14px → 16px`(`line-height: 1.45`, `max-height: 132px`)로 키워 모바일·데스크톱 모두 가독성과 버튼 비율을 개선.
+  - 좌측 `+` 첨부 아이콘(`20px`)과 우측 전송 아이콘(`18px`) 크기를 `36px` 원형 버튼 안에서 입력 텍스트와 균형 있게 조정.
+  - 정적 리소스 캐시 쿼리 갱신(`?v=1.15.58`).
+- **검증 및 배포 파일**:
+  - `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.58` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.58-x64.exe`: SHA256 `df4cda6aee7020df8c3f0d38cd39a763141f30633e877e1c91f8574234d34d5d`.
+
 # 완료 — 2026-12-08 채팅 입력창 한 줄 통합 및 다양한 파일 첨부 메뉴·미리보기·AI Office 문서 분석 확대 (v1.15.57)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.57` / 트레이 `1.15.57` / Android `1.8.15` (`versionCode 195` — 웹 UI 서버 제공으로 앱 재설치 없이 즉시 반영).
