@@ -1,3 +1,14 @@
+# 완료 — 2026-12-08 채팅 입력창 18px 글씨·32px 아이콘 정중앙(0.0px 오차) 정렬 및 줄바꿈 동적 전환 (v1.15.60)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.60` / 트레이 `1.15.60` / Android `1.8.15` (`versionCode 195`).
+- **변경 내용** (`server/web/composer.css`, `server/web/messenger.js`, `server/web/index.html`):
+  - 입력창(`#message-form.composer textarea`) 상하 패딩을 `0`으로 제거하고 `.composer-row`에 `align-items: center` 적용(2줄 이상일 때만 `sizeComposer()`가 `.multiline` 클래스를 토글해 `align-items: flex-end` 전환).
+  - 입력 글꼴 `18px`(`line-height: 1.38`), 좌우 원형 버튼(`+`·`↑`) `32×32px`(SVG 아이콘 `17px`)로 크기 비율을 맞추고, AI 채팅창 안내 문구를 `"메시지 또는 AI 작업 요청"`으로 간결화해 360px 화면에서 1줄 유지.
+  - `selectRoom()`에서 `updateChatHeader()` 이후 `sizeComposer()`를 호출해 표시된 상태에서 실제 폰트 높이를 정확히 계산.
+- **검증 및 배포 파일**:
+  - Edge 헤드리스 `360px` 폭 렌더링 검증(빈 안내·1줄 입력에서 버튼/텍스트 중심선 오차 `0.0px`, 2줄 입력 `.multiline` 전환 확인), `node --check`, `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (Inno Setup `1.15.60` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.60-x64.exe`: SHA256 `69d8250a6abda7dd8fa89bb66e938ce53a1da692b09aa9dfc799eb5bcbc92866`.
+
 # 완료 — 2026-12-08 채팅 입력창 SVG 아이콘·17px 픽셀 정렬 및 엔터 줄내림·버튼 전송 전환 (v1.15.59)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.59` / 트레이 `1.15.59` / Android `1.8.15` (`versionCode 195`).

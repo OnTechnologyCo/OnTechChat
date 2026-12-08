@@ -5,16 +5,17 @@
 .composer-box{width:100%;background:#fff;border:1px solid #cbd5e1;border-radius:24px;box-shadow:0 4px 16px rgba(15,23,42,.07);overflow:hidden;transition:border-color .16s ease,box-shadow .16s ease,background-color .16s ease}
 .composer-box:focus-within{border-color:#60a5fa;box-shadow:0 6px 20px rgba(37,99,235,.14)}
 .composer-box.drag-over{border-color:#2563eb;background:#eff6ff;box-shadow:0 0 0 3px rgba(37,99,235,.16)}
-.composer-row{display:flex;align-items:flex-end;gap:7px;padding:6px 8px}
-#message-form textarea{display:block;flex:1;min-width:0;width:auto;min-height:34px;max-height:144px;margin:0;padding:5px 6px;border:0;border-radius:0;background:transparent;font-size:17px;line-height:24px;resize:none;box-shadow:none;overflow-y:auto;box-sizing:border-box}
-#message-form textarea::placeholder{font-size:17px;line-height:24px;color:#94a3b8}
-#message-form textarea:focus{outline:none}
-#message-form .attach-button{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:34px;min-width:34px;height:34px;padding:0;border:0;border-radius:50%;color:#475569;background:#f1f5f9;transition:transform .16s ease,background-color .16s ease,color .16s ease}
-#message-form .attach-button svg{width:18px;height:18px;stroke:currentColor;stroke-width:2.3;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.composer-row{display:flex;align-items:center;gap:8px;padding:7px 9px;min-height:46px}
+.composer-row.multiline{align-items:flex-end}
+#message-form.composer textarea{display:block;flex:1;min-width:0;width:auto;min-height:25px;height:25px;max-height:140px;margin:0;padding:0 4px;border:0;border-radius:0;background:transparent;font-size:18px;line-height:1.38;resize:none;box-shadow:none;overflow-y:hidden;box-sizing:border-box}
+#message-form.composer textarea::placeholder{font-size:16px;line-height:1.38;color:#94a3b8}
+#message-form.composer textarea:focus{outline:none}
+#message-form .attach-button{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:32px;min-width:32px;height:32px;padding:0;border:0;border-radius:50%;color:#475569;background:#f1f5f9;transition:transform .16s ease,background-color .16s ease,color .16s ease}
+#message-form .attach-button svg{width:17px;height:17px;stroke:currentColor;stroke-width:2.3;fill:none;stroke-linecap:round;stroke-linejoin:round}
 #message-form .attach-button:hover{background:#e2e8f0;color:#2563eb}
 #message-form .attach-button.open{transform:rotate(45deg);background:#dbeafe;color:#1d4ed8}
-#message-form .primary{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:34px;min-width:34px;height:34px;padding:0;border-radius:50%;background:linear-gradient(135deg,#2563eb 0%,#3b82f6 100%);color:#fff;box-shadow:0 3px 10px rgba(37,99,235,.3)}
-#message-form .primary svg{width:18px;height:18px;stroke:currentColor;stroke-width:2.3;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#message-form .primary{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:32px;min-width:32px;height:32px;padding:0;border-radius:50%;background:linear-gradient(135deg,#2563eb 0%,#3b82f6 100%);color:#fff;box-shadow:0 3px 10px rgba(37,99,235,.3)}
+#message-form .primary svg{width:17px;height:17px;stroke:currentColor;stroke-width:2.3;fill:none;stroke-linecap:round;stroke-linejoin:round}
 #message-form .primary:disabled{opacity:.38;cursor:default;box-shadow:none}
 #message-form .sending{opacity:.55}
 .attach-menu{position:absolute;left:0;bottom:calc(100% + 8px);z-index:40;width:min(360px,100%);padding:10px;background:#ffffff;border:1px solid #cbd5e1;border-radius:18px;box-shadow:0 12px 32px rgba(15,23,42,.16);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
@@ -38,8 +39,8 @@
 @media(max-width:760px){
   #message-form.composer{padding:5px 8px calc(5px + min(env(safe-area-inset-bottom,0px),24px))}
   .composer-box{border-radius:22px}
-  .composer-row{padding:5px 7px;gap:6px}
-  #message-form textarea{font-size:17px;line-height:24px;padding:5px 4px}
+  .composer-row{padding:6px 8px;gap:7px;min-height:44px}
+  #message-form.composer textarea{font-size:18px;line-height:1.38;padding:0 3px}
   .attach-menu{width:100%;grid-template-columns:repeat(3,minmax(0,1fr));padding:8px;gap:5px}
   .attach-menu-item{padding:9px 4px;font-size:11.5px}
   .attachment-drafts{padding:8px 8px 4px}
