@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-const version = "1.15.61"
+const version = "1.15.62"
 
 type AutoUpdateConfig struct {
 	Enabled              bool `json:"enabled"`

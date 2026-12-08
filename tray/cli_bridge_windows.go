@@ -198,6 +198,7 @@ func (b *trayCLIBridge) ensureRunning(secret string) (int, error) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /run", b.handleRun)
+	mux.HandleFunc("POST /browser", b.handleBrowser)
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	b.server = srv
 	b.port = ln.Addr().(*net.TCPAddr).Port
@@ -349,6 +350,33 @@ func (b *trayCLIBridge) handleRun(w http.ResponseWriter, r *http.Request) {
 		respBody["images"] = images
 	}
 	_ = json.NewEncoder(w).Encode(respBody)
+}
+
+func (b *trayCLIBridge) handleBrowser(w http.ResponseWriter, r *http.Request) {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err != nil {
+		host = strings.TrimSpace(r.RemoteAddr)
+	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip == nil || !ip.IsLoopback() {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	b.mu.Lock()
+	secret := b.secret
+	b.mu.Unlock()
+	provided := strings.TrimSpace(r.Header.Get("X-OnTech-Bridge-Secret"))
+	if secret == "" || len(provided) != len(secret) || subtle.ConstantTimeCompare([]byte(provided), []byte(secret)) != 1 {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	var req aiBrowserRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	out := executeAIBrowserAction(r.Context(), req)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 type trayGeneratedImage struct {

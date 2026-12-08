@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const trayVersion = "1.15.61"
+const trayVersion = "1.15.62"
 const serviceName = "OnTechChatServer"
 const windowClass = "OnTechChat.Tray.Window.v1"
 const mutexName = `Local\OnTechChatServer.Tray.v1`

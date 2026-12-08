@@ -1,3 +1,19 @@
+# 완료 — 2026-12-08 AI 전용 브라우저(영속 로그인 프로필·CDP 자동화) 및 온테크 AI 캐릭터 아바타 깜빡임 제거 (v1.15.62)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.62` / 트레이 `1.15.62` / Android `1.8.15` (`versionCode 195`).
+- **1) AI 전용 브라우저 (영속 로그인 세션 유지 · 순수 Go CDP 제어)** (`tray/ai_browser_windows.go`, `tray/cli_bridge_windows.go`, `tray/main_windows.go`, `server/agent_browser.go`, `server/cli_bridge.go`, `server/agent_planner.go`, `server/agent_jobs.go`):
+  - 트레이 우클릭 메뉴에 **「AI 전용 브라우저 열기 (로그인·인증)」** 추가. 서버 PC의 Chrome/Edge를 격리된 영속 프로필(`%LOCALAPPDATA%\OnTechChat\ai-browser-profile`, 개인 브라우저 프로필과 완전 분리) 및 루프백 전용 CDP(`127.0.0.1:19222`)로 실행.
+  - 사용자가 전용 브라우저에서 로그인·2단계 인증을 한 번 완료하면 쿠키/세션이 프로필에 영속 유지되어, 브라우저 창을 닫았다가 나중에 온테크 AI가 자동 실행해도 로그인된 상태 그대로 작업을 이어서 처리.
+  - 외부 라이브러리 없는 순수 Go RFC 6455 루프백 WebSocket CDP 클라이언트 및 트레이 브리지 `POST /browser` 엔드포인트 구현.
+  - 관리자(`admin`/`superadmin`) 전용 서버 에이전트 도구 7종 추가: `browser.status`, `browser.open`(http/https 전용), `browser.read`(본문 + `[@1]`..`[@60]` 번호 요소 스냅샷), `browser.click`, `browser.type`(React/Vue 입력 이벤트 + 선택적 제출), `browser.scroll`, `browser.screenshot`(PNG 캡처 후 AI 채팅방 자동 첨부).
+  - 로그인·2FA·CAPTCHA가 필요할 경우 우회하지 않고 `browser.open`으로 서버 PC 전용 브라우저에 로그인 페이지를 띄운 뒤 사용자에게 인증을 요청하는 핸드오프 규칙 적용.
+- **2) 온테크 AI 캐릭터 아바타 깜빡임 제거** (`server/web/messenger.js`):
+  - 리비전별 메모리 `blob:` 캐시(`avatarBlobCache`)를 추가해 동일 리비전의 아바타 이미지를 매 SSE 하트비트/상태 갱신마다 재다운로드·`"AI"` 텍스트 깜빡임 없이 즉시 표시(로그아웃 및 리비전 변경 시 기존 blob 해제).
+  - `#header-avatar`는 이미지 리비전이 동일하면 DOM을 재생성하지 않고 `.status-dot` 클래스만 제자리 갱신하며, `refreshFriends()`/`refreshAIFriends()`도 AI 아바타 리비전이 실제로 바뀐 경우에만 타임라인을 다시 그림.
+- **검증 및 배포 파일** (실제 서버 PC에서 `v1.15.62` 업데이트 후 트레이 「AI 전용 브라우저 열기」 로그인 유지 및 AI 채팅방 아바타 무깜빡임 확인 필요):
+  - `tray` 전체 테스트(`TestValidateAIBrowserURL`, `TestAIBrowserProfileDirAndDiscovery`, `TestCDPWebSocketRoundTripAndRejectNonLoopback` 포함 `2.661s`), `server` 테스트 15건(`TestAgentBrowserToolsPermissionsAndBridge`, Antigravity/Codex/Schedule/Mood 포함 `1.608s`), `node --check`, `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.62` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.62-x64.exe`: SHA256 `4d8e9db45a6eebfd2dbeaa30e3c007af78ba8ad79c6442b44de35e038e1c5ae9`.
+
 # 완료 — 2026-12-08 Antigravity CLI 이미지 · PDF · 오디오 · 동영상 첨부 AI 분석 지원 (v1.15.61)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.61` / 트레이 `1.15.61` / Android `1.8.15` (`versionCode 195`).

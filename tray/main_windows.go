@@ -45,6 +45,7 @@ const (
 	idCodexLogin   = 112
 	idCLIBridge    = 113
 	idServerUpdate = 114
+	idAIBrowser    = 115
 )
 
 type point struct{ X, Y int32 }
@@ -182,7 +183,7 @@ func (a *trayUI) makeMenu() (uintptr, error) {
 	}{
 		{0, a.state.text() + " · v" + trayVersion, 2}, {idOpen, "채팅 화면 열기 (더블클릭)", 0}, {idSettings, "서버 설정 열기", 0}, {idCopy, "접속 주소 복사", 0},
 		{0, "", 0x800}, {idStart, "서버 시작", 0}, {idRestart, "서버 재시작", 0}, {idStop, "서버 중지", 0}, {idLogs, "서버 로그 보기", 0},
-		{0, "", 0x800}, {idCLIBridge, bridgeText, 0}, {idCodexLogin, "서버용 Codex 로그인…", 0}, {idServerUpdate, "서버 업데이트 확인…", 0}, {idFirewall, "방화벽·포트 설정…", 0},
+		{0, "", 0x800}, {idCLIBridge, bridgeText, 0}, {idAIBrowser, "AI 전용 브라우저 열기 (로그인·인증)", 0}, {idCodexLogin, "서버용 Codex 로그인…", 0}, {idServerUpdate, "서버 업데이트 확인…", 0}, {idFirewall, "방화벽·포트 설정…", 0},
 		{0, "", 0x800}, {idExit, "트레이 닫기 (서버 유지)", 0},
 	}
 	for _, r := range rows {
@@ -231,6 +232,13 @@ func (a *trayUI) command(id uintptr) {
 	case idStatus:
 		showMessage(a.hwnd, statusDescription(a.state, a.origin), 0x40)
 		a.refresh()
+	case idAIBrowser:
+		go func() {
+			if bErr := launchInteractiveAIBrowser(); bErr != nil {
+				showMessage(a.hwnd, "AI 전용 브라우저를 열지 못했습니다.\n\n"+bErr.Error(), 0x10)
+			}
+		}()
+		return
 	case idCLIBridge:
 		exe := filepath.Join(a.program, "bin", "OnTechChat.Server.exe")
 		if _, e := os.Stat(exe); e != nil {

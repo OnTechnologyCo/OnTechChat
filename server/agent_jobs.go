@@ -673,7 +673,7 @@ func validateAgentToolCall(call AgentToolCall) error {
 		if call.ProgramID == "" || call.Action == "" || call.Path != "" || call.Content != "" || call.Output != "" || len(call.Args) != 0 || call.Target != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
 			return bad("host_program.action 인자가 올바르지 않습니다.")
 		}
-	case "chat.list_friends", "chat.list_rooms", "pc.system_info", "schedule.list":
+	case "chat.list_friends", "chat.list_rooms", "pc.system_info", "schedule.list", "browser.status":
 		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Action != "" || call.Target != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
 			return bad(call.Name + " 인자가 올바르지 않습니다.")
 		}
@@ -704,6 +704,26 @@ func validateAgentToolCall(call AgentToolCall) error {
 	case "schedule.delete":
 		if strings.TrimSpace(call.Target) == "" || call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || (call.Action != "" && call.Action != "none") || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
 			return bad("schedule.delete 인자가 올바르지 않습니다.")
+		}
+	case "browser.open":
+		if strings.TrimSpace(call.Target) == "" || call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
+			return bad("browser.open 인자가 올바르지 않습니다.")
+		}
+	case "browser.read", "browser.screenshot":
+		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || (call.Action != "" && call.Action != "none") || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
+			return bad(call.Name + " 인자가 올바르지 않습니다.")
+		}
+	case "browser.click":
+		if strings.TrimSpace(call.Target) == "" || call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
+			return bad("browser.click 인자가 올바르지 않습니다.")
+		}
+	case "browser.type":
+		if strings.TrimSpace(call.Target) == "" || call.Path != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
+			return bad("browser.type 인자가 올바르지 않습니다.")
+		}
+	case "browser.scroll":
+		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
+			return bad("browser.scroll 인자가 올바르지 않습니다.")
 		}
 	default:
 		return bad("허용되지 않은 도구입니다.")
@@ -752,6 +772,20 @@ func (m *agentJobManager) executeTool(ctx context.Context, q AgentJob, project A
 		return m.toolScheduleUpdate(q, call)
 	case "schedule.delete":
 		return m.toolScheduleDelete(q, call)
+	case "browser.status":
+		return m.toolBrowserStatus(ctx, q, call)
+	case "browser.open":
+		return m.toolBrowserOpen(ctx, q, call)
+	case "browser.read":
+		return m.toolBrowserRead(ctx, q, call)
+	case "browser.click":
+		return m.toolBrowserClick(ctx, q, call)
+	case "browser.type":
+		return m.toolBrowserType(ctx, q, call)
+	case "browser.scroll":
+		return m.toolBrowserScroll(ctx, q, call)
+	case "browser.screenshot":
+		return m.toolBrowserScreenshot(ctx, q, call)
 	}
 	root, err := m.app.projectRoot(project)
 	if err != nil {

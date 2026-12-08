@@ -280,3 +280,89 @@ func runViaCLIBridge(ctx context.Context, providerType string, args []string, st
 	}
 	return stdout, stderr, nil
 }
+
+type bridgeBrowserRequest struct {
+	Action  string `json:"action"`
+	URL     string `json:"url,omitempty"`
+	TabID   string `json:"tab_id,omitempty"`
+	Target  string `json:"target,omitempty"`
+	Content string `json:"content,omitempty"`
+	Submit  bool   `json:"submit,omitempty"`
+}
+
+type bridgeBrowserTab struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
+type bridgeBrowserResponse struct {
+	OK                 bool               `json:"ok"`
+	Running            bool               `json:"running"`
+	BrowserName        string             `json:"browser_name,omitempty"`
+	ProfileDir         string             `json:"profile_dir,omitempty"`
+	Tabs               []bridgeBrowserTab `json:"tabs,omitempty"`
+	TabID              string             `json:"tab_id,omitempty"`
+	URL                string             `json:"url,omitempty"`
+	Title              string             `json:"title,omitempty"`
+	Text               string             `json:"text,omitempty"`
+	Elements           []string           `json:"elements,omitempty"`
+	ScreenshotB64      string             `json:"screenshot_b64,omitempty"`
+	ScreenshotAttached bool               `json:"-"`
+	Message            string             `json:"message,omitempty"`
+	Error              string             `json:"error,omitempty"`
+}
+
+func callCLIBridgeBrowser(ctx context.Context, br bridgeBrowserRequest) (bridgeBrowserResponse, error) {
+	var out bridgeBrowserResponse
+	activeCLIBridge.mu.RLock()
+	port := activeCLIBridge.port
+	secret := activeCLIBridge.secret
+	fresh := port > 0 && secret != "" && time.Since(activeCLIBridge.updatedAt) <= 45*time.Second
+	activeCLIBridge.mu.RUnlock()
+	if !fresh {
+		return out, errors.New("트레이 로컬 AI CLI 브리지가 연결되어 있지 않습니다. 서버 PC 트레이 우클릭 → 「로컬 AI CLI 연결」을 켜고 트레이가 실행 중인지 확인하세요.")
+	}
+	payload, err := json.Marshal(br)
+	if err != nil {
+		return out, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/browser", port), bytes.NewReader(payload))
+	if err != nil {
+		return out, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-OnTech-Bridge-Secret", secret)
+	client := &http.Client{
+		Timeout: 45 * time.Second,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return errors.New("redirect blocked")
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return out, fmt.Errorf("AI 전용 브라우저 브리지 호출 실패: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 24<<20))
+	if err != nil {
+		return out, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return out, fmt.Errorf("AI 전용 브라우저 브리지 HTTP %d", resp.StatusCode)
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return out, err
+	}
+	if out.ScreenshotB64 != "" {
+		if raw, decErr := base64.StdEncoding.DecodeString(out.ScreenshotB64); decErr == nil && len(raw) > 0 {
+			if media := mediaFrom(ctx); media != nil {
+				if appendValidatedGeneratedImage(media, raw) == nil {
+					out.ScreenshotAttached = true
+				}
+			}
+		}
+		out.ScreenshotB64 = ""
+	}
+	return out, nil
+}
