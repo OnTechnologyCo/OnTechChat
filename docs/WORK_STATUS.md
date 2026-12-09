@@ -1,3 +1,16 @@
+# 완료 — 2026-12-09 AI 작업 도구·단계 한도 무제한 전환 및 대화·도구 문맥 자동 압축 (v1.15.64)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.64` / 트레이 `1.15.64` / Android `1.8.15` (`versionCode 195`).
+- **1) 작업 도구 호출 · 단계 한도 무제한 전환** (`server/agent_jobs.go`, `server/agent_planner.go`, `server/agent_config.go`):
+  - 고정 상한(`maxAgentTurns`, `maxAgentToolCalls`)을 제거해 작업 완료 또는 사용자 중지(Cancel) 전까지 무제한 단계·도구 실행 가능(턴당 `tool_calls` 최대 `16개`, 기본 작업 제한 시간 `300초 → 1800초(30분)` 확대).
+  - 무한 오류 반복만 막기 위해 **동일한 도구+인자+오류 메시지가 5회 연속 반복**될 때만 안전하게 중단하고 지금까지 수행한 결과를 정리해 답변.
+- **2) 대화 기록 · 도구 결과 문맥(컨텍스트) 자동 압축** (`server/agent_jobs.go`):
+  - `buildAgentConversation`: 최근 대화(예산의 75%)는 원문 그대로 유지하고, 예산을 넘는 과거 대화는 버리지 않고 `[이전 대화 자동 압축 요약]` 시스템 메시지로 자동 압축해 장기 대화 문맥을 유지.
+  - `compactAgentToolResults`: 무제한 도구 실행 중 누적 출력이 문맥 예산(`ContextMaxBytes`, 최소 `48KB`)을 넘으면 최근 6개 도구 출력은 원문 유지하고 이전 도구 출력은 자동 요약(`context.compacted`)으로 압축해 컨텍스트 초과 없이 장시간 작업 지속.
+- **검증 및 배포 파일**:
+  - `server` 단위 테스트 15건 통과(`TestAgentMultiStepAndGracefulToolLimitWrapUp` 50회 무제한 도구 실행 + 5회 동일 실패 방어 + `compactAgentToolResults` + `buildAgentConversation` 자동 압축 포함 `1.886s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.64` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.64-x64.exe`: SHA256 `3e4440453e7cf7ad1767afdedf604830252f064a890f8ccdba69a7da65e494a8`.
+
 # 완료 — 2026-12-09 AI 작업 도구 호출 한도 확대(40회/20단계) 및 한도 도달 시 정상 요약 마무리 (v1.15.63)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.63` / 트레이 `1.15.63` / Android `1.8.15` (`versionCode 195`).

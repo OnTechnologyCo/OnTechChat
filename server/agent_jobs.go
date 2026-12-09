@@ -22,8 +22,7 @@ const (
 	agentCancelled   = "cancelled"
 	agentInterrupted = "interrupted"
 
-	maxAgentTurns     = 20
-	maxAgentToolCalls = 40
+	maxIdenticalFailedToolStreak = 5
 )
 
 type AgentJob struct {
@@ -336,43 +335,152 @@ func agentTerminal(status string) bool {
 		return false
 	}
 }
+func compactSnippet(s string, maxRunes int) string {
+	clean := strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+	runes := []rune(clean)
+	if len(runes) <= maxRunes {
+		return clean
+	}
+	return string(runes[:maxRunes]) + "…"
+}
+
+// buildAgentConversation preserves recent messages in full and automatically compacts
+// older messages beyond the budget into a rolling digest so long user sessions keep context.
 func buildAgentConversation(st *State, q AgentJob, maxBytes int) []AIWireMessage {
 	if maxBytes < 4096 {
 		maxBytes = 4096
 	}
-	items := []AIWireMessage{}
-	used := 0
-	for i := len(st.Messages) - 1; i >= 0; i-- {
-		msg := st.Messages[i]
-		if msg.RoomID != q.RoomID || msg.ID >= q.SourceMessage || msg.Kind != "text" {
+	var all []AIWireMessage
+	for _, msg := range st.Messages {
+		if msg.RoomID != q.RoomID || msg.ID >= q.SourceMessage || msg.Kind != "text" || msg.Text == "" {
 			continue
 		}
-		role := ""
 		switch {
 		case msg.UserID == q.OwnerID:
-			role = "user"
+			all = append(all, AIWireMessage{Role: "user", Content: msg.Text})
 		case msg.UserID == "":
-			role = "assistant"
-		default:
-			continue
+			all = append(all, AIWireMessage{Role: "assistant", Content: msg.Text})
 		}
-		if msg.Text == "" {
-			continue
-		}
-		size := len(msg.Text) + 32
-		if used+size > maxBytes {
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	recentBudget := (maxBytes * 3) / 4
+	if recentBudget < 2048 {
+		recentBudget = maxBytes
+	}
+	recentStart := len(all)
+	used := 0
+	for i := len(all) - 1; i >= 0; i-- {
+		size := len(all[i].Content) + 32
+		if used+size > recentBudget && recentStart < len(all) {
 			break
 		}
-		items = append(items, AIWireMessage{Role: role, Content: msg.Text})
+		if len(all)-i > 24 && used > recentBudget/2 {
+			break
+		}
 		used += size
-		if len(items) >= 24 {
+		recentStart = i
+	}
+	recent := append([]AIWireMessage(nil), all[recentStart:]...)
+	if recentStart == 0 {
+		return recent
+	}
+	// Auto-compact older messages into a single bounded digest message.
+	older := all[:recentStart]
+	digestBudget := maxBytes - used
+	if digestBudget < 1024 {
+		digestBudget = 1024
+	}
+	var digest strings.Builder
+	digest.WriteString(fmt.Sprintf("[이전 대화 자동 압축 요약 · 총 %d건]\n", len(older)))
+	startIdx := 0
+	if len(older) > 40 {
+		startIdx = len(older) - 40
+		digest.WriteString(fmt.Sprintf("(가장 최근 과거 대화 %d건 요약)\n", len(older)-startIdx))
+	}
+	for _, m := range older[startIdx:] {
+		who := "사용자"
+		if m.Role == "assistant" {
+			who = "AI"
+		}
+		line := "- " + who + ": " + compactSnippet(m.Content, 90) + "\n"
+		if digest.Len()+len(line) > digestBudget {
+			digest.WriteString("…(추가 과거 대화 생략)…\n")
 			break
 		}
+		digest.WriteString(line)
 	}
-	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
-		items[i], items[j] = items[j], items[i]
+	out := make([]AIWireMessage, 0, len(recent)+1)
+	out = append(out, AIWireMessage{Role: "system", Content: strings.TrimSpace(digest.String())})
+	out = append(out, recent...)
+	return out
+}
+
+func agentToolResultsBytes(results []AgentToolResult) int {
+	total := 0
+	for _, r := range results {
+		total += len(r.ID) + len(r.Name) + len(r.Summary) + len(r.Output) + 48
 	}
-	return items
+	return total
+}
+
+// compactAgentToolResults keeps recent tool outputs intact and automatically compacts older
+// outputs when accumulated tool history exceeds maxBytes, enabling unlimited tool turns.
+func compactAgentToolResults(results []AgentToolResult, maxBytes int) ([]AgentToolResult, int) {
+	if maxBytes < 16<<10 {
+		maxBytes = 16 << 10
+	}
+	if agentToolResultsBytes(results) <= maxBytes {
+		return results, 0
+	}
+	out := make([]AgentToolResult, len(results))
+	copy(out, results)
+	keepRecent := 6
+	if len(out) <= keepRecent {
+		keepRecent = len(out) / 2
+	}
+	cutoff := len(out) - keepRecent
+	compacted := 0
+	for i := 0; i < cutoff; i++ {
+		if len(out[i].Output) > 220 {
+			out[i].Output = "[자동 압축됨] " + compactSnippet(out[i].Output, 160)
+			compacted++
+		}
+	}
+	if agentToolResultsBytes(out) <= maxBytes {
+		return out, compacted
+	}
+	// Still above budget (e.g. 50+ tool calls): roll older entries into a single compact digest entry.
+	var digest strings.Builder
+	digest.WriteString(fmt.Sprintf("이전 도구 실행 %d건 자동 압축 요약:\n", cutoff))
+	for i := 0; i < cutoff; i++ {
+		st := "완료"
+		if !out[i].OK {
+			st = "실패"
+		}
+		line := fmt.Sprintf("- #%d %s(%s): %s\n", i+1, out[i].Name, st, compactSnippet(out[i].Summary, 80))
+		if digest.Len()+len(line) > maxBytes/3 {
+			digest.WriteString(fmt.Sprintf("…외 %d건 생략\n", cutoff-i))
+			break
+		}
+		digest.WriteString(line)
+	}
+	merged := make([]AgentToolResult, 0, 1+keepRecent)
+	merged = append(merged, AgentToolResult{
+		ID:      "compacted-history",
+		Name:    "context.compacted",
+		OK:      true,
+		Summary: fmt.Sprintf("이전 %d회 도구 실행 자동 압축", cutoff),
+		Output:  strings.TrimSpace(digest.String()),
+	})
+	for i := cutoff; i < len(out); i++ {
+		if len(out[i].Output) > 6000 {
+			out[i].Output = limitAgentOutput(out[i].Output, 6000)
+		}
+		merged = append(merged, out[i])
+	}
+	return merged, cutoff
 }
 
 func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
@@ -438,16 +546,23 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 	}
 	results := []AgentToolResult{}
 	var lastTurn AgentPlannerTurn
-	for turnNo := 1; turnNo <= maxAgentTurns; turnNo++ {
+	lastFailSig := ""
+	failStreak := 0
+	toolBudget := m.app.cfg.AI.ContextMaxBytes
+	if toolBudget < 48<<10 {
+		toolBudget = 48 << 10
+	}
+	for turnNo := 1; ; turnNo++ {
 		if err = m.checkPermission(q); err != nil {
 			m.finishError(q, err)
 			return
 		}
-		remainingTools := maxAgentToolCalls - len(results)
-		if remainingTools < 0 {
-			remainingTools = 0
+		plannerResults, compactedCount := compactAgentToolResults(results, toolBudget)
+		planNote := "AI가 다음 작업을 계획하고 있습니다."
+		if compactedCount > 0 {
+			planNote = fmt.Sprintf("문맥을 자동 압축하고 다음 작업을 이어서 진행하고 있습니다. (도구 %d회 실행)", len(results))
 		}
-		m.updateProgress(q.ID, agentPlanning, turnNo, len(results), "AI가 다음 작업을 계획하고 있습니다.")
+		m.updateProgress(q.ID, agentPlanning, turnNo, len(results), planNote)
 		programs := []AgentProgramToolInfo{}
 		var persona *AgentPersonaContext
 		_ = m.app.store.view(func(st *State) error {
@@ -467,7 +582,7 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 		turn, planErr := m.app.agentPlanner.Next(ctx, provider, model, q.Effort, AgentPlannerInput{
 			Request: q.RequestText, ProjectName: project.Name, Policy: policy,
 			Conversation: conversation, AIPersona: persona, Files: files, Programs: programs,
-			Results: results, Turn: turnNo, MaxTurns: maxAgentTurns, RemainingTools: remainingTools, WorkDir: root,
+			Results: plannerResults, Turn: turnNo, WorkDir: root,
 		})
 		if (planErr != nil || (len(turn.ToolCalls) == 0 && strings.TrimSpace(turn.Final) == "")) &&
 			q.Mode == "auto" && turnNo == 1 && len(results) == 0 && m.app.aiExecutor != nil &&
@@ -493,6 +608,9 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 			}
 		}
 		if planErr != nil {
+			if len(results) > 0 && ctx.Err() == nil {
+				break
+			}
 			m.finishError(q, planErr)
 			return
 		}
@@ -509,17 +627,9 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 			}
 			return
 		}
-		if remainingTools <= 0 {
-			break
-		}
-		callsToRun := turn.ToolCalls
-		hitToolCap := false
-		if len(callsToRun) > remainingTools {
-			callsToRun = callsToRun[:remainingTools]
-			hitToolCap = true
-		}
 		m.updateProgress(q.ID, agentRunning, turnNo, len(results), "허용된 도구를 실행하고 있습니다.")
-		for _, call := range callsToRun {
+		stalled := false
+		for _, call := range turn.ToolCalls {
 			if err = m.checkPermission(q); err != nil {
 				m.finishError(q, err)
 				return
@@ -534,24 +644,37 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 				m.finishError(q, AIExecutionError{Code: "AGENT_STORAGE_FAILED", Public: "도구 실행 결과를 저장하지 못했습니다."})
 				return
 			}
+			if !result.OK {
+				sig := call.Name + "|" + call.Target + "|" + call.Action + "|" + result.Summary
+				if sig == lastFailSig {
+					failStreak++
+				} else {
+					lastFailSig = sig
+					failStreak = 1
+				}
+				if failStreak >= maxIdenticalFailedToolStreak {
+					stalled = true
+					break
+				}
+			} else {
+				lastFailSig = ""
+				failStreak = 0
+			}
 			if ctx.Err() != nil {
 				m.finishError(q, ctx.Err())
 				return
 			}
 		}
 		files, _ = listWorkspace(root)
-		if hitToolCap || len(results) >= maxAgentToolCalls {
-			// Give the model one graceful summary turn with remaining_tools=0 instead of discarding completed work.
-			if turnNo < maxAgentTurns {
-				continue
-			}
+		if stalled {
 			break
 		}
 	}
-	// Graceful wrap-up if tool or turn budget was reached after executing tools.
+	// Graceful wrap-up if stalled on repeated identical failures or planner error after tools ran.
 	final := strings.TrimSpace(lastTurn.Final)
 	if final == "" && ctx.Err() == nil && len(results) > 0 {
-		m.updateProgress(q.ID, agentPlanning, maxAgentTurns, len(results), "지금까지 수행한 작업 결과를 정리하고 있습니다.")
+		compactResults, _ := compactAgentToolResults(results, toolBudget)
+		m.updateProgress(q.ID, agentPlanning, q.Turns, len(results), "지금까지 수행한 작업 결과를 정리하고 있습니다.")
 		var persona *AgentPersonaContext
 		_ = m.app.store.view(func(st *State) error {
 			curJob := q
@@ -562,17 +685,15 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 			return nil
 		})
 		if summaryTurn, sErr := m.app.agentPlanner.Next(ctx, provider, model, q.Effort, AgentPlannerInput{
-			Request:        q.RequestText + "\n\n(안내: 도구 호출 한도에 도달했습니다. 추가 도구 호출 없이 지금까지의 tool_results만 바탕으로 사용자에게 현재까지 완료된 결과와 다음 안내를 친절히 정리해 주세요.)",
-			ProjectName:    project.Name,
-			Policy:         policy,
-			Conversation:   conversation,
-			AIPersona:      persona,
-			Files:          files,
-			Results:        results,
-			Turn:           maxAgentTurns,
-			MaxTurns:       maxAgentTurns,
-			RemainingTools: 0,
-			WorkDir:        root,
+			Request:      q.RequestText + "\n\n(안내: 동일한 도구 실패가 반복되어 자동 재시도를 멈췄습니다. 추가 도구 호출 없이 지금까지의 tool_results만 바탕으로 완료된 내용과 막힌 원인을 사용자에게 친절히 정리해 주세요.)",
+			ProjectName:  project.Name,
+			Policy:       policy,
+			Conversation: conversation,
+			AIPersona:    persona,
+			Files:        files,
+			Results:      compactResults,
+			Turn:         q.Turns + 1,
+			WorkDir:      root,
 		}); sErr == nil && strings.TrimSpace(summaryTurn.Final) != "" {
 			final = strings.TrimSpace(summaryTurn.Final)
 			lastTurn = summaryTurn
@@ -588,12 +709,12 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 		}
 		return
 	}
-	m.finishError(q, AIExecutionError{Code: "AGENT_TURN_LIMIT", Public: "AI 작업 단계 한도를 초과했습니다."})
+	m.finishError(q, AIExecutionError{Code: "AGENT_TURN_LIMIT", Public: "작업을 마무리하지 못했습니다."})
 }
 
 func synthesizeAgentWrapUpSummary(results []AgentToolResult) string {
 	var b strings.Builder
-	b.WriteString("요청하신 작업 중 도구 호출 한도에 도달해 지금까지 수행한 결과를 먼저 정리해 드립니다.\n")
+	b.WriteString("요청하신 작업 중 동일 오류가 반복되어 지금까지 수행한 결과를 먼저 정리해 드립니다.\n")
 	start := 0
 	if len(results) > 8 {
 		start = len(results) - 8

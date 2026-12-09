@@ -127,14 +127,20 @@ func TestAgentBrowserToolsPermissionsAndBridge(t *testing.T) {
 }
 
 type mockMultiStepPlanner struct {
-	step    int
-	maxLoop int
+	step        int
+	maxLoop     int
+	failForever bool
 }
 
 func (p *mockMultiStepPlanner) Next(_ context.Context, _ AIProviderConfig, _ AIModelConfig, _ string, in AgentPlannerInput) (AgentPlannerTurn, error) {
 	p.step++
-	if in.RemainingTools == 0 {
-		return AgentPlannerTurn{Final: "도구 한도에 도달해 지금까지 조회한 결과를 정리했습니다."}, nil
+	if strings.Contains(in.Request, "동일한 도구 실패가 반복") {
+		return AgentPlannerTurn{Final: "반복 실패를 감지해 지금까지의 상태를 정리했습니다."}, nil
+	}
+	if p.failForever {
+		return AgentPlannerTurn{
+			ToolCalls: []AgentToolCall{{ID: "fail-" + strconv.Itoa(p.step), Name: "browser.open", Target: "file:///C:/invalid"}},
+		}, nil
 	}
 	if p.step <= p.maxLoop {
 		return AgentPlannerTurn{
@@ -144,7 +150,7 @@ func (p *mockMultiStepPlanner) Next(_ context.Context, _ AIProviderConfig, _ AIM
 			},
 		}, nil
 	}
-	return AgentPlannerTurn{Final: "총 16회 도구 실행을 정상 완료했습니다."}, nil
+	return AgentPlannerTurn{Final: "총 50회 무제한 도구 실행을 정상 완료했습니다."}, nil
 }
 
 func TestAgentMultiStepAndGracefulToolLimitWrapUp(t *testing.T) {
@@ -174,9 +180,9 @@ func TestAgentMultiStepAndGracefulToolLimitWrapUp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Case 1: 8 turns * 2 tools = 16 tools (previously failed at >6 turns / >12 tools) -> now completes!
-	app.agentPlanner = &mockMultiStepPlanner{maxLoop: 8}
-	_, job1, _, err := app.enqueueAutomaticAgentJob(room, admin, "멀티스텝 작업 해줘", "cli-multistep-1")
+	// Case 1: 25 turns * 2 tools = 50 tools (unlimited!) -> completes cleanly!
+	app.agentPlanner = &mockMultiStepPlanner{maxLoop: 25}
+	_, job1, _, err := app.enqueueAutomaticAgentJob(room, admin, "긴 멀티스텝 작업 해줘", "cli-multistep-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,13 +192,13 @@ func TestAgentMultiStepAndGracefulToolLimitWrapUp(t *testing.T) {
 	app.agentJobs.wait()
 	var after1 AgentJob
 	_ = app.store.view(func(st *State) error { after1 = st.AgentJobs[job1.ID]; return nil })
-	if after1.Status != agentCompleted || after1.ToolCount != 16 {
-		t.Fatalf("expected 16-tool multi-step job completed, got status=%s tools=%d err=%s", after1.Status, after1.ToolCount, after1.Error)
+	if after1.Status != agentCompleted || after1.ToolCount != 50 {
+		t.Fatalf("expected 50-tool unlimited job completed, got status=%s tools=%d err=%s", after1.Status, after1.ToolCount, after1.Error)
 	}
 
-	// Case 2: Planner keeps asking past 40 tools -> gracefully wraps up as completed instead of AGENT_TOOL_LIMIT error!
-	app.agentPlanner = &mockMultiStepPlanner{maxLoop: 100}
-	_, job2, _, err := app.enqueueAutomaticAgentJob(room, admin, "무한 반복 시도", "cli-multistep-2")
+	// Case 2: Identical tool failure 5 times -> stall guard triggers graceful wrap-up!
+	app.agentPlanner = &mockMultiStepPlanner{failForever: true}
+	_, job2, _, err := app.enqueueAutomaticAgentJob(room, admin, "반복 실패 테스트", "cli-multistep-2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +208,43 @@ func TestAgentMultiStepAndGracefulToolLimitWrapUp(t *testing.T) {
 	app.agentJobs.wait()
 	var after2 AgentJob
 	_ = app.store.view(func(st *State) error { after2 = st.AgentJobs[job2.ID]; return nil })
-	if after2.Status != agentCompleted || after2.ToolCount != maxAgentToolCalls {
-		t.Fatalf("expected graceful wrap-up at %d tools, got status=%s tools=%d err=%s", maxAgentToolCalls, after2.Status, after2.ToolCount, after2.Error)
+	if after2.Status != agentCompleted || after2.ToolCount != maxIdenticalFailedToolStreak {
+		t.Fatalf("expected stall guard wrap-up at %d identical failures, got status=%s tools=%d err=%s", maxIdenticalFailedToolStreak, after2.Status, after2.ToolCount, after2.Error)
+	}
+
+	// Case 3: Automatic tool result compaction keeps recent outputs intact and shrinks total bytes
+	var huge []AgentToolResult
+	for i := 0; i < 20; i++ {
+		huge = append(huge, AgentToolResult{
+			ID:      "r-" + strconv.Itoa(i),
+			Name:    "browser.read",
+			OK:      true,
+			Summary: "페이지 읽기 완료 #" + strconv.Itoa(i),
+			Output:  strings.Repeat("본문데이터 ", 800),
+		})
+	}
+	compacted, count := compactAgentToolResults(huge, 24<<10)
+	if count == 0 || agentToolResultsBytes(compacted) > 50<<10 {
+		t.Fatalf("expected auto compaction to reduce size, count=%d bytes=%d", count, agentToolResultsBytes(compacted))
+	}
+	if len(compacted) < 6 || compacted[len(compacted)-1].ID != "r-19" {
+		t.Fatalf("recent tool results should be preserved: len=%d", len(compacted))
+	}
+
+	// Case 4: buildAgentConversation auto-compacts older messages into a system digest
+	st := emptyState()
+	st.Rooms[room.ID] = room
+	for i := 1; i <= 40; i++ {
+		st.Messages = append(st.Messages, Message{
+			ID:     int64(i),
+			RoomID: room.ID,
+			UserID: admin.ID,
+			Kind:   "text",
+			Text:   "이전 대화 메시지 " + strconv.Itoa(i) + " " + strings.Repeat("내용", 80),
+		})
+	}
+	conv := buildAgentConversation(&st, AgentJob{OwnerID: admin.ID, RoomID: room.ID, SourceMessage: 999}, 4096)
+	if len(conv) < 2 || conv[0].Role != "system" || !strings.Contains(conv[0].Content, "이전 대화 자동 압축 요약") {
+		t.Fatalf("expected older conversation messages to be auto-compacted into system digest, got %+v", conv)
 	}
 }

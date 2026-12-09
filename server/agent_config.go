@@ -43,7 +43,7 @@ type AgentSettings struct {
 func defaultAgentConfig() AgentConfig {
 	return AgentConfig{
 		Enabled: true, Concurrency: 2, QueueLimit: 16, PerUserConcurrency: 1,
-		ProcessLimit: 8, MemoryMB: 512, TimeoutSeconds: 300,
+		ProcessLimit: 8, MemoryMB: 512, TimeoutSeconds: 1800,
 		OutputMaxBytes: 1 << 20, ProjectQuotaBytes: 512 << 20,
 		NetworkPolicy: "blocked", WindowsIsolation: "appcontainer",
 	}
