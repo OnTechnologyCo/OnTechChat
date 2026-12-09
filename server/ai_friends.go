@@ -8,6 +8,18 @@ import (
 )
 
 const defaultAIProfileID = "ontech-ai"
+const defaultAIName = "온테크 AI"
+
+func effectiveAIName(st *State) string {
+	if st != nil {
+		if p, ok := st.AIProfiles[defaultAIProfileID]; ok {
+			if name := strings.TrimSpace(p.Name); name != "" {
+				return name
+			}
+		}
+	}
+	return defaultAIName
+}
 
 type AIProfile struct {
 	ID                  string          `json:"id"`
@@ -223,7 +235,7 @@ func (a *App) openAIFriend(w http.ResponseWriter, r *http.Request, u User) {
 		return
 	}
 	room := Room{
-		ID: randomID(), Name: "온테크 AI", OwnerID: u.ID, Kind: "ai",
+		ID: randomID(), Name: defaultAIName, OwnerID: u.ID, Kind: "ai",
 		Created: now(), Members: map[string]int64{u.ID: 0}, AIProfileID: profileID,
 		AIModelID: model.ID, AIEffort: effort,
 	}
@@ -232,6 +244,9 @@ func (a *App) openAIFriend(w http.ResponseWriter, r *http.Request, u User) {
 		profile, ok := st.AIProfiles[profileID]
 		if !ok || !profile.Enabled {
 			return notfound()
+		}
+		if name := strings.TrimSpace(profile.Name); name != "" {
+			room.Name = name
 		}
 		key := aiDefaultRoomKey(u.ID, profileID)
 		if id := st.AIDefaultRooms[key]; id != "" {
@@ -330,6 +345,7 @@ func (a *App) aiAvatar(w http.ResponseWriter, r *http.Request, u User) {
 
 func (a *App) updateAIProfile(w http.ResponseWriter, r *http.Request, u User) {
 	var in struct {
+		Name                    *string `json:"name"`
 		AvatarImage             *string `json:"avatar_image"`
 		StatusMessage           *string `json:"status_message"`
 		AutonomousAvatarAllowed *bool   `json:"autonomous_avatar_allowed"`
@@ -337,6 +353,14 @@ func (a *App) updateAIProfile(w http.ResponseWriter, r *http.Request, u User) {
 	if e := decode(w, r, &in); e != nil {
 		fail(w, e)
 		return
+	}
+	var newName string
+	if in.Name != nil {
+		newName = strings.TrimSpace(*in.Name)
+		if newName == "" || !validProfileText(newName, 40) {
+			fail(w, bad("AI 이름은 1~40자 이하로 입력하세요. 제어 문자는 사용할 수 없습니다."))
+			return
+		}
 	}
 	var img string
 	if in.AvatarImage != nil && *in.AvatarImage != "" {
@@ -355,7 +379,7 @@ func (a *App) updateAIProfile(w http.ResponseWriter, r *http.Request, u User) {
 			return
 		}
 	}
-	var rev, savedStatus string
+	var savedName, rev, savedStatus string
 	var autoAllowed bool
 	ts := now()
 	e := a.store.update(func(st *State) error {
@@ -368,7 +392,21 @@ func (a *App) updateAIProfile(w http.ResponseWriter, r *http.Request, u User) {
 			ensureDefaultAIProfile(st)
 			profile = st.AIProfiles[defaultAIProfileID]
 		}
-		// 온테크 AI는 1명이므로 아바타·상태메시지·감정은 모든 사용자에게 동일한 단일 프로필에 저장합니다.
+		// 온테크 AI는 1명이므로 이름·아바타·상태메시지·감정은 모든 사용자에게 동일한 단일 프로필에 저장합니다.
+		if in.Name != nil {
+			oldName := strings.TrimSpace(profile.Name)
+			profile.Name = newName
+			for rid, room := range st.Rooms {
+				if room.Kind != "ai" || (room.AIProfileID != "" && room.AIProfileID != defaultAIProfileID) {
+					continue
+				}
+				isDefault := st.AIDefaultRooms[aiDefaultRoomKey(room.OwnerID, defaultAIProfileID)] == rid
+				if isDefault || room.Name == oldName || room.Name == defaultAIName {
+					room.Name = newName
+					st.Rooms[rid] = room
+				}
+			}
+		}
 		if in.AvatarImage != nil {
 			profile.AvatarImage = img
 			profile.AvatarRevision = ""
@@ -388,6 +426,7 @@ func (a *App) updateAIProfile(w http.ResponseWriter, r *http.Request, u User) {
 			profile.AutonomousAvatarOff = !*in.AutonomousAvatarAllowed
 		}
 		st.AIProfiles[defaultAIProfileID] = profile
+		savedName = effectiveAIName(st)
 		_, rev = resolveEffectiveAIAvatar(v, profile)
 		savedStatus = profile.StatusMessage
 		autoAllowed = !profile.AutonomousAvatarOff
@@ -399,6 +438,7 @@ func (a *App) updateAIProfile(w http.ResponseWriter, r *http.Request, u User) {
 	}
 	a.directoryChanged()
 	respond(w, 200, map[string]any{
+		"name":                      savedName,
 		"avatar_revision":           rev,
 		"status_message":            savedStatus,
 		"autonomous_avatar_allowed": autoAllowed,

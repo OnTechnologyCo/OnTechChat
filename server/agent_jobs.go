@@ -1334,7 +1334,7 @@ func (m *agentJobManager) finishSuccessWithPersona(q AgentJob, final string, tur
 			return nil
 		}
 		msg, err := addMessage(st, Message{
-			RoomID: q.RoomID, UserID: "", Username: "온테크 AI", Kind: "text",
+			RoomID: q.RoomID, UserID: "", Username: effectiveAIName(st), Kind: "text",
 			Text: final, ClientID: "agent-" + q.ID, AgentJobID: q.ID,
 			AIModelID: q.ModelID, AIEffort: q.Effort,
 		}, m.app.cfg.MaxMessages, m.app.cfg.FCM.Enabled)

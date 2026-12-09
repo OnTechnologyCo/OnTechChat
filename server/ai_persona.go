@@ -13,6 +13,7 @@ type AIMemoryEntry struct {
 }
 
 type AgentPersonaContext struct {
+	Name                    string   `json:"name,omitempty"`
 	Mood                    string   `json:"mood"`
 	StatusMessage           string   `json:"status_message,omitempty"`
 	RecentRequests1h        int      `json:"recent_requests_1h"`
@@ -298,6 +299,7 @@ func buildAgentPersonaSnapshotForJob(st *State, q AgentJob) *AgentPersonaContext
 	mood, _, msg, _ := resolveEffectiveAIMood(st, profile, true, nowUnix)
 	nowKST := time.Unix(nowUnix, 0).In(kstLocation())
 	ctx := &AgentPersonaContext{
+		Name:                    effectiveAIName(st),
 		Mood:                    mood,
 		StatusMessage:           msg,
 		RecentRequests1h:        len(recent),

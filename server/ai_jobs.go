@@ -276,7 +276,7 @@ func (m *aiJobManager) finishSuccess(q AIRequest, result AIExecutionResult, inpu
 			return nil
 		}
 		message, err := addMessage(st, Message{
-			RoomID: q.RoomID, UserID: "", Username: "AI", Kind: "text",
+			RoomID: q.RoomID, UserID: "", Username: effectiveAIName(st), Kind: "text",
 			Text: result.Content, ClientID: "ai-" + q.ID, AIRequestID: q.ID,
 			AIModelID: q.ModelID, AIEffort: q.ResolvedEffort,
 			AIObservedModel: result.ObservedModel,

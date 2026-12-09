@@ -242,4 +242,38 @@ func TestProfilePresenceAndAIProfileAvatar(t *testing.T) {
 	if decodeMap(t, b)["autonomous_avatar_allowed"] != false {
 		t.Fatalf("expected autonomous_avatar_allowed=false, got %s", b)
 	}
+
+	// 6. Editable AI name propagates across profile, default AI rooms, /api/ai/friends, and planner prompt
+	status, b, _ = request(t, s, at, "PATCH", "/api/ai/profile", map[string]any{"name": ""})
+	expectStatus(t, status, 400, b)
+	// Create Bob's default AI room first
+	_ = a.store.update(func(st *State) error {
+		st.Rooms["ai-room-bob"] = Room{ID: "ai-room-bob", Kind: "ai", Name: "온테크 AI", OwnerID: bobID, Members: map[string]int64{bobID: now()}, AIProfileID: defaultAIProfileID}
+		st.AIDefaultRooms[aiDefaultRoomKey(bobID, defaultAIProfileID)] = "ai-room-bob"
+		return nil
+	})
+	status, b, _ = request(t, s, at, "PATCH", "/api/ai/profile", map[string]any{"name": "자비스"})
+	expectStatus(t, status, 200, b)
+	if decodeMap(t, b)["name"] != "자비스" {
+		t.Fatalf("expected renamed AI name '자비스', got %s", b)
+	}
+	status, b, _ = request(t, s, bt, "GET", "/api/ai/friends", nil)
+	expectStatus(t, status, 200, b)
+	if !bytes.Contains(b, []byte(`"name":"자비스"`)) {
+		t.Fatalf("bob /api/ai/friends did not reflect renamed AI: %s", b)
+	}
+	_ = a.store.view(func(st *State) error {
+		if st.Rooms["ai-room-bob"].Name != "자비스" {
+			t.Fatalf("default AI room name not synced: %q", st.Rooms["ai-room-bob"].Name)
+		}
+		snap := buildAgentPersonaSnapshot(st, bobID)
+		if snap.Name != "자비스" {
+			t.Fatalf("persona snapshot name = %q, want 자비스", snap.Name)
+		}
+		prompt, err := agentPlannerPrompt(AgentPlannerInput{Request: "안녕", AIPersona: snap})
+		if err != nil || !bytes.Contains([]byte(prompt), []byte("'자비스'")) {
+			t.Fatalf("planner prompt did not use renamed AI name: %v", err)
+		}
+		return nil
+	})
 }

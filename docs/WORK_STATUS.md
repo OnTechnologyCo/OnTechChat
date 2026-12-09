@@ -1,3 +1,14 @@
+# 완료 — 2026-12-09 AI 프로필 이름 수정 및 전체 사용자·대화방·프롬프트 실시간 동기화 (v1.15.65)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.65` / 트레이 `1.15.65` / Android `1.8.15` (`versionCode 195`).
+- **변경 내용** (`server/ai_friends.go`, `server/ai_persona.go`, `server/agent_jobs.go`, `server/ai_jobs.go`, `server/agent_planner.go`, `server/web/messenger.js`, `server/ai_profile_test.go`):
+  - `PATCH /api/ai/profile`에 `name` 필드(1~40자, 제어 문자 차단) 추가. 단일 공유 `AIProfile(ontech-ai).Name`을 갱신하고 기존 모든 사용자의 기본 AI 대화방 이름까지 함께 동기화한 뒤 `directoryChanged()` SSE 브로드캐스트.
+  - `AgentPersonaContext.Name` 및 `agentPlannerPrompt`에 현재 AI 이름을 동적 반영해 AI 스스로 변경된 이름으로 인식·응답.
+  - AI 프로필 편집 화면(`editAIProfile`) 상단에 **AI 이름** 입력란 및 실시간 미리보기 추가, AI 탭·프로필 팝업·채팅 헤더·메시지 발신자 이름(`currentAIName()`)에 하드코딩된 `"온테크 AI"`를 모두 동적 이름으로 교체.
+- **검증 및 배포 파일**:
+  - `server` 단위 테스트 13건 통과(`TestProfilePresenceAndAIProfileAvatar` 이름 변경·빈 값 400 거부·기본 방 동기화·프롬프트 반영 포함 `2.574s`), `node --check`, `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.65` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.65-x64.exe`: SHA256 `cc0a69008e0441d67be73f78027c97bafaa7a345277c45d4ed092ae13effecc1`.
+
 # 완료 — 2026-12-09 AI 작업 도구·단계 한도 무제한 전환 및 대화·도구 문맥 자동 압축 (v1.15.64)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.64` / 트레이 `1.15.64` / Android `1.8.15` (`versionCode 195`).
