@@ -93,12 +93,48 @@ func trayRegularFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
+func trayShellFolder(csidl uintptr) string {
+	var b [260]uint16
+	r, _, _ := shell32.NewProc("SHGetFolderPathW").Call(0, csidl, 0, 0, uintptr(unsafe.Pointer(&b[0])))
+	if int32(r) >= 0 {
+		if s := strings.TrimSpace(syscall.UTF16ToString(b[:])); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func trayUserProfileDir() string {
+	if p := strings.TrimSpace(os.Getenv("USERPROFILE")); p != "" {
+		return p
+	}
+	if p := trayShellFolder(0x28); p != "" {
+		return p
+	}
+	if p, err := os.UserHomeDir(); err == nil && strings.TrimSpace(p) != "" {
+		return strings.TrimSpace(p)
+	}
+	return ""
+}
+
 func resolveTrayCLIExecutable(providerType string) string {
 	var cmdName string
 	var candidates []string
-	profile := os.Getenv("USERPROFILE")
-	local := os.Getenv("LOCALAPPDATA")
-	roaming := os.Getenv("APPDATA")
+	profile := trayUserProfileDir()
+	local := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
+	if local == "" {
+		local = trayShellFolder(0x1c)
+	}
+	if local == "" && profile != "" {
+		local = filepath.Join(profile, "AppData", "Local")
+	}
+	roaming := strings.TrimSpace(os.Getenv("APPDATA"))
+	if roaming == "" {
+		roaming = trayShellFolder(0x1a)
+	}
+	if roaming == "" && profile != "" {
+		roaming = filepath.Join(profile, "AppData", "Roaming")
+	}
 	switch providerType {
 	case "antigravity_cli":
 		cmdName = "agy"
@@ -554,10 +590,7 @@ func collectTrayAntigravityImages(out []byte, workDir string, excludeHashes map[
 		seen[h] = struct{}{}
 	}
 	var images []trayGeneratedImage
-	profile := strings.TrimSpace(os.Getenv("USERPROFILE"))
-	if profile == "" {
-		profile, _ = os.UserHomeDir()
-	}
+	profile := trayUserProfileDir()
 	if profile != "" {
 		brainRoot := filepath.Join(profile, ".gemini", "antigravity-cli", "brain")
 		for _, convID := range extractTrayAntigravityConvIDs(out) {
@@ -583,10 +616,10 @@ func newLoopbackBridgeClient() *http.Client {
 	}
 }
 
-func registerTrayBridgeOnce(ctx context.Context, client *http.Client, origin string, port int, username, secret string, providers map[string]string) error {
+func registerTrayBridgeOnce(ctx context.Context, client *http.Client, origin string, port int, username, secret string, providers map[string]string) ([]string, error) {
 	base, err := validateLocalURL(origin)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	body, err := json.Marshal(map[string]any{
 		"port":      port,
@@ -594,26 +627,132 @@ func registerTrayBridgeOnce(ctx context.Context, client *http.Client, origin str
 		"providers": providers,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	target := strings.TrimRight(base, "/") + "/api/internal/cli-bridge/register"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-OnTech-Request", "1")
 	req.Header.Set("X-OnTech-Bridge-Secret", secret)
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16384))
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("bridge register HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("bridge register HTTP %d", resp.StatusCode)
 	}
-	return nil
+	var out struct {
+		OK              bool     `json:"ok"`
+		WarmupProviders []string `json:"warmup_providers"`
+	}
+	_ = json.Unmarshal(raw, &out)
+	return out.WarmupProviders, nil
+}
+
+func hasNonEmptyDir(path string) bool {
+	entries, err := os.ReadDir(path)
+	return err == nil && len(entries) > 0
+}
+
+func hasLocalCLISessionHistory(providerType string) bool {
+	profile := trayUserProfileDir()
+	if profile == "" {
+		return false
+	}
+	switch providerType {
+	case "antigravity_cli":
+		root := filepath.Join(profile, ".gemini", "antigravity-cli")
+		return hasNonEmptyDir(filepath.Join(root, "brain")) ||
+			hasNonEmptyDir(filepath.Join(root, "conversations")) ||
+			trayRegularFile(filepath.Join(root, "settings.json"))
+	case "claude_cli":
+		root := filepath.Join(profile, ".claude")
+		return hasNonEmptyDir(filepath.Join(root, "projects")) ||
+			trayRegularFile(filepath.Join(root, "history.jsonl")) ||
+			trayRegularFile(filepath.Join(root, ".credentials.json"))
+	default:
+		return false
+	}
+}
+
+// warmupTrayCLI runs a lightweight non-billing command once on tray startup
+// when local or server CLI session history exists so the CLI runtime/daemon
+// and OS cache are warm before the user's first AI message.
+func warmupTrayCLI(ctx context.Context, providerType, exe string) error {
+	if strings.TrimSpace(exe) == "" || !trayRegularFile(exe) {
+		return nil
+	}
+	timeout := 25 * time.Second
+	args := []string{"--version"}
+	switch providerType {
+	case "antigravity_cli":
+		args = []string{"models"}
+	case "claude_cli":
+		args = []string{"--version"}
+		timeout = 15 * time.Second
+	default:
+		return nil
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, exe, args...)
+	if strings.EqualFold(filepath.Ext(exe), ".cmd") || strings.EqualFold(filepath.Ext(exe), ".bat") {
+		comspec := os.Getenv("ComSpec")
+		if comspec == "" {
+			comspec = `C:\Windows\System32\cmd.exe`
+		}
+		cmdArgs := append([]string{"/d", "/s", "/c", exe}, args...)
+		cmd = exec.CommandContext(runCtx, comspec, cmdArgs...)
+	}
+	cmd.Dir = os.TempDir()
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	var discard bytes.Buffer
+	cmd.Stdout = &discard
+	cmd.Stderr = &discard
+	return cmd.Run()
+}
+
+type trayBridgeLiveStatus struct {
+	Configured bool
+	Connected  bool
+	LastOK     time.Time
+	LastError  string
+}
+
+var (
+	trayBridgeStatusMu sync.RWMutex
+	trayBridgeStatus   trayBridgeLiveStatus
+)
+
+func currentTrayBridgeStatus() trayBridgeLiveStatus {
+	trayBridgeStatusMu.RLock()
+	st := trayBridgeStatus
+	trayBridgeStatusMu.RUnlock()
+	if st.Connected && !st.LastOK.IsZero() && time.Since(st.LastOK) > 25*time.Second {
+		st.Connected = false
+	}
+	return st
+}
+
+func setTrayBridgeStatus(configured, connected bool, errMsg string) {
+	trayBridgeStatusMu.Lock()
+	defer trayBridgeStatusMu.Unlock()
+	trayBridgeStatus.Configured = configured
+	if connected {
+		trayBridgeStatus.Connected = true
+		trayBridgeStatus.LastOK = time.Now()
+		trayBridgeStatus.LastError = ""
+		return
+	}
+	trayBridgeStatus.LastError = errMsg
+	if !configured || trayBridgeStatus.LastOK.IsZero() || time.Since(trayBridgeStatus.LastOK) > 20*time.Second {
+		trayBridgeStatus.Connected = false
+	}
 }
 
 func startTrayCLIBridgeLoop(ctx context.Context, origin string) {
@@ -626,37 +765,74 @@ func startTrayCLIBridgeLoop(ctx context.Context, origin string) {
 		if u, err := user.Current(); err == nil {
 			username = u.Username
 		}
-		tick := func() {
+		warmed := map[string]bool{}
+		maybeWarmup := func(providers map[string]string, serverRequested []string) {
+			requested := map[string]bool{}
+			for _, pt := range serverRequested {
+				requested[pt] = true
+			}
+			for pt, exe := range providers {
+				if warmed[pt] || exe == "" {
+					continue
+				}
+				if requested[pt] || hasLocalCLISessionHistory(pt) {
+					warmed[pt] = true
+					go func(providerType, execPath string) {
+						_ = warmupTrayCLI(ctx, providerType, execPath)
+					}(pt, exe)
+				}
+			}
+		}
+		tick := func() bool {
 			cfg, ok := readTrayCLIBridgeConfig()
 			if !ok {
 				bridge.stop()
-				return
+				setTrayBridgeStatus(false, false, "")
+				return false
 			}
 			port, err := bridge.ensureRunning(cfg.Secret)
 			if err != nil {
-				return
+				setTrayBridgeStatus(true, false, err.Error())
+				return false
 			}
 			providers := discoverTrayCLIProviders()
-			if err := registerTrayBridgeOnce(ctx, client, currentOrigin, port, username, cfg.Secret, providers); err != nil {
+			maybeWarmup(providers, nil)
+			warmupRequested, err := registerTrayBridgeOnce(ctx, client, currentOrigin, port, username, cfg.Secret, providers)
+			if err != nil {
 				if exePath, exeErr := os.Executable(); exeErr == nil {
 					if epRaw, rErr := os.ReadFile(filepath.Join(filepath.Dir(exePath), endpointFilename)); rErr == nil {
 						if refreshed, dErr := decodeEndpoint(epRaw); dErr == nil && refreshed != "" && refreshed != currentOrigin {
 							currentOrigin = refreshed
-							_ = registerTrayBridgeOnce(ctx, client, currentOrigin, port, username, cfg.Secret, providers)
+							if warmup2, err2 := registerTrayBridgeOnce(ctx, client, currentOrigin, port, username, cfg.Secret, providers); err2 == nil {
+								maybeWarmup(providers, warmup2)
+								setTrayBridgeStatus(true, true, "")
+								return true
+							} else {
+								err = err2
+							}
 						}
 					}
 				}
+				setTrayBridgeStatus(true, false, err.Error())
+				return false
 			}
+			maybeWarmup(providers, warmupRequested)
+			setTrayBridgeStatus(true, true, "")
+			return true
 		}
-		tick()
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
+		connected := tick()
 		for {
+			delay := 5 * time.Second
+			if !connected {
+				delay = 2 * time.Second
+			}
+			timer := time.NewTimer(delay)
 			select {
 			case <-ctx.Done():
+				timer.Stop()
 				return
-			case <-ticker.C:
-				tick()
+			case <-timer.C:
+				connected = tick()
 			}
 		}
 	}()

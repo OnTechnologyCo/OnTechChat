@@ -300,3 +300,24 @@ func TestAntigravityBridgeAndDirectImageCollection(t *testing.T) {
 		t.Fatalf("AI-generated image must not block next Antigravity text turn: %v", err)
 	}
 }
+
+func TestCLIBridgeWarmupProvidersFollowsAISessionHistory(t *testing.T) {
+	a, _, _, _, _ := testApp(t)
+	a.cfg.AI.Enabled = true
+	for i := range a.cfg.AI.Providers {
+		if a.cfg.AI.Providers[i].Type == "antigravity_cli" {
+			a.cfg.AI.Providers[i].Enabled = true
+		}
+	}
+	if got := a.cliBridgeWarmupProviders(); len(got) != 0 {
+		t.Fatalf("expected no warmup providers before any AI session exists, got %+v", got)
+	}
+	_ = a.store.update(func(st *State) error {
+		st.AgentJobs["job-warmup-1"] = AgentJob{ID: "job-warmup-1", Status: agentCompleted}
+		return nil
+	})
+	got := a.cliBridgeWarmupProviders()
+	if len(got) != 1 || got[0] != "antigravity_cli" {
+		t.Fatalf("expected [antigravity_cli] when AI session history exists, got %+v", got)
+	}
+}

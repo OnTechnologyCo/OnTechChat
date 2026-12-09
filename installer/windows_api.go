@@ -56,6 +56,33 @@ func isAdmin() bool {
 	r, _, _ := advapi.NewProc("CheckTokenMembership").Call(0, uintptr(unsafe.Pointer(sid)), uintptr(unsafe.Pointer(&yes)))
 	return r != 0 && yes != 0
 }
+
+// isElevatedSplitToken reports true only when the current process holds a UAC-elevated
+// split token (TokenElevationTypeFull == 2). When UAC is disabled or running as built-in
+// Administrator, TokenElevationTypeDefault (1) is returned so the tray will not recurse
+// infinitely trying to drop elevation via Explorer's token.
+func isElevatedSplitToken() bool {
+	if !isAdmin() {
+		return false
+	}
+	proc, _, _ := kernel.NewProc("GetCurrentProcess").Call()
+	var tok syscall.Handle
+	r, _, _ := advapi.NewProc("OpenProcessToken").Call(proc, 0x0008 /* TOKEN_QUERY */, uintptr(unsafe.Pointer(&tok)))
+	if r == 0 {
+		return false
+	}
+	defer syscall.CloseHandle(tok)
+	var elevType uint32
+	var outLen uint32
+	r, _, _ = advapi.NewProc("GetTokenInformation").Call(
+		uintptr(tok),
+		18, // TokenElevationType
+		uintptr(unsafe.Pointer(&elevType)),
+		4,
+		uintptr(unsafe.Pointer(&outLen)),
+	)
+	return r != 0 && elevType == 2
+}
 func elevateSelf(args []string) error {
 	exe, e := os.Executable()
 	if e != nil {

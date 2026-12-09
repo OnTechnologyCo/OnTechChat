@@ -80,28 +80,7 @@ func protectCLIBridge(p paths, serviceSID string) error {
 	return protectCLIBridgeWithSID(p, serviceSID, cfg.UserSID)
 }
 
-func desktopUserFromExplorer() (sidText string, username string, ok bool) {
-	user := syscall.NewLazyDLL("user32.dll")
-	hwnd, _, _ := user.NewProc("GetShellWindow").Call()
-	if hwnd == 0 {
-		return "", "", false
-	}
-	var pid uint32
-	user.NewProc("GetWindowThreadProcessId").Call(hwnd, uintptr(unsafe.Pointer(&pid)))
-	if pid == 0 {
-		return "", "", false
-	}
-	proc, _, _ := kernel.NewProc("OpenProcess").Call(0x1000, 0, uintptr(pid))
-	if proc == 0 {
-		return "", "", false
-	}
-	defer syscall.CloseHandle(syscall.Handle(proc))
-	var token syscall.Token
-	r, _, _ := advapi.NewProc("OpenProcessToken").Call(proc, syscall.TOKEN_QUERY, uintptr(unsafe.Pointer(&token)))
-	if r == 0 {
-		return "", "", false
-	}
-	defer token.Close()
+func desktopUserFromToken(token syscall.Token) (sidText string, username string, ok bool) {
 	tu, err := token.GetTokenUser()
 	if err != nil || tu == nil || tu.User.Sid == nil {
 		return "", "", false
@@ -116,6 +95,46 @@ func desktopUserFromExplorer() (sidText string, username string, ok bool) {
 		name = dom + `\` + acct
 	}
 	return sidStr, name, true
+}
+
+func desktopUserFromActiveConsoleSession() (sidText string, username string, ok bool) {
+	sessionID, _, _ := kernel.NewProc("WTSGetActiveConsoleSessionId").Call()
+	if uint32(sessionID) == 0xFFFFFFFF || uint32(sessionID) == 0 {
+		return "", "", false
+	}
+	wtsapi := syscall.NewLazyDLL("wtsapi32.dll")
+	var token syscall.Token
+	r, _, _ := wtsapi.NewProc("WTSQueryUserToken").Call(sessionID, uintptr(unsafe.Pointer(&token)))
+	if r == 0 {
+		return "", "", false
+	}
+	defer token.Close()
+	return desktopUserFromToken(token)
+}
+
+func desktopUserFromExplorer() (sidText string, username string, ok bool) {
+	user := syscall.NewLazyDLL("user32.dll")
+	hwnd, _, _ := user.NewProc("GetShellWindow").Call()
+	if hwnd == 0 {
+		return desktopUserFromActiveConsoleSession()
+	}
+	var pid uint32
+	user.NewProc("GetWindowThreadProcessId").Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	if pid == 0 {
+		return desktopUserFromActiveConsoleSession()
+	}
+	proc, _, _ := kernel.NewProc("OpenProcess").Call(0x1000, 0, uintptr(pid))
+	if proc == 0 {
+		return desktopUserFromActiveConsoleSession()
+	}
+	defer syscall.CloseHandle(syscall.Handle(proc))
+	var token syscall.Token
+	r, _, _ := advapi.NewProc("OpenProcessToken").Call(proc, syscall.TOKEN_QUERY, uintptr(unsafe.Pointer(&token)))
+	if r == 0 {
+		return desktopUserFromActiveConsoleSession()
+	}
+	defer token.Close()
+	return desktopUserFromToken(token)
 }
 
 // Automatically initializes the local desktop CLI bridge on interactive installs

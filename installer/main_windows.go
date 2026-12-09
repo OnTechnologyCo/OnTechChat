@@ -481,9 +481,16 @@ func main() {
 		return
 	}
 	trayRequested := false
+	trayDirect := false
+	trayStartup := false
 	for _, x := range args {
-		if x == "--tray" {
+		switch x {
+		case "--tray":
 			trayRequested = true
+		case "--tray-direct":
+			trayDirect = true
+		case "--startup":
+			trayStartup = true
 		}
 	}
 	if len(args) == 0 {
@@ -493,15 +500,19 @@ func main() {
 		}
 	}
 	if trayRequested {
-		if isAdmin() {
-			if e := startTrayWithoutElevation(); e != nil {
+		if !trayDirect && isElevatedSplitToken() {
+			if e := startTrayWithoutElevation(); e == nil {
+				return
+			} else if !trayStartup {
 				message(e.Error(), 0x10)
+				return
 			}
-			return
+			// On early login (--startup), fall through and run the tray directly rather than
+			// exiting if Explorer is not ready yet.
 		}
 		clean := []string{os.Args[0]}
 		for _, x := range args {
-			if x != "--tray" {
+			if x != "--tray" && x != "--tray-direct" {
 				clean = append(clean, x)
 			}
 		}

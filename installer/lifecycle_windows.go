@@ -56,9 +56,7 @@ var (
 	})
 )
 
-// Best-effort SeDebugPrivilege elevation so an administrator installer can
-// inspect and stop LocalService / SYSTEM / cross-session owned processes.
-func enableDebugPrivilege() {
+func enablePrivilege(privName string) {
 	proc, _, _ := kernel.NewProc("GetCurrentProcess").Call()
 	var tok syscall.Handle
 	r, _, _ := advapi.NewProc("OpenProcessToken").Call(proc, tokenAdjustPrivileges|tokenQuery, uintptr(unsafe.Pointer(&tok)))
@@ -67,7 +65,7 @@ func enableDebugPrivilege() {
 	}
 	defer syscall.CloseHandle(tok)
 	var id luid
-	name := wide("SeDebugPrivilege")
+	name := wide(privName)
 	r, _, _ = advapi.NewProc("LookupPrivilegeValueW").Call(0, ptr(name), uintptr(unsafe.Pointer(&id)))
 	runtime.KeepAlive(name)
 	if r == 0 {
@@ -78,6 +76,12 @@ func enableDebugPrivilege() {
 		Privileges:     [1]luidAndAttributes{{Luid: id, Attributes: sePrivilegeEnabled}},
 	}
 	advapi.NewProc("AdjustTokenPrivileges").Call(uintptr(tok), 0, uintptr(unsafe.Pointer(&tp)), 0, 0, 0)
+}
+
+// Best-effort SeDebugPrivilege elevation so an administrator installer can
+// inspect and stop LocalService / SYSTEM / cross-session owned processes.
+func enableDebugPrivilege() {
+	enablePrivilege("SeDebugPrivilege")
 }
 
 // Match full executable paths inside the verified installation directory; never

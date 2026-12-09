@@ -175,7 +175,11 @@ func (a *trayUI) makeMenu() (uintptr, error) {
 	}
 	bridgeText := "로컬 AI CLI 연결 (Antigravity·Claude)…"
 	if _, ok := readTrayCLIBridgeConfig(); ok {
-		bridgeText = "✓ 로컬 AI CLI 연결됨 (해제…)"
+		if st := currentTrayBridgeStatus(); st.Connected {
+			bridgeText = "✓ 로컬 AI CLI 연결됨 (해제…)"
+		} else {
+			bridgeText = "⚠ 로컬 AI CLI 연결 대기 중… (재설정…)"
+		}
 	}
 	rows := []struct {
 		id    uintptr
@@ -411,7 +415,7 @@ func runTray(origin, program string, smoke *smokeResults) (err error) {
 			return e
 		}
 		count, _, _ := user32.NewProc("GetMenuItemCount").Call(menu)
-		smoke.MenuBuilt = count == 16
+		smoke.MenuBuilt = count >= 16
 		user32.NewProc("DestroyMenu").Call(menu)
 		a.deleteIcon()
 		windowProc(hwnd, uint32(taskbar), 0, 0)

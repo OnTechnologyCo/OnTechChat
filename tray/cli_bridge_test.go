@@ -76,20 +76,60 @@ func TestTrayCLIBridgeRegistersOverSelfSignedLoopbackHTTPS(t *testing.T) {
 		gotSecret = r.Header.Get("X-OnTech-Bridge-Secret")
 		gotCSRF = r.Header.Get("X-OnTech-Request")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		_, _ = w.Write([]byte(`{"ok":true,"warmup_providers":["antigravity_cli"]}`))
 	}))
 	defer srv.Close()
 
 	client := newLoopbackBridgeClient()
-	err := registerTrayBridgeOnce(context.Background(), client, srv.URL, 55123, "desktop-user", "secret-0123456789abcdef0123456789abcdef", map[string]string{"antigravity_cli": `C:\agy\agy.exe`})
+	warmup, err := registerTrayBridgeOnce(context.Background(), client, srv.URL, 55123, "desktop-user", "secret-0123456789abcdef0123456789abcdef", map[string]string{"antigravity_cli": `C:\agy\agy.exe`})
 	if err != nil {
 		t.Fatalf("registerTrayBridgeOnce over loopback HTTPS failed: %v", err)
 	}
 	if gotSecret != "secret-0123456789abcdef0123456789abcdef" || gotCSRF != "1" {
 		t.Fatalf("missing auth headers: secret=%q csrf=%q", gotSecret, gotCSRF)
 	}
+	if len(warmup) != 1 || warmup[0] != "antigravity_cli" {
+		t.Fatalf("expected warmup_providers=[antigravity_cli], got %+v", warmup)
+	}
 	// Non-loopback origin must still be rejected.
-	if err := registerTrayBridgeOnce(context.Background(), client, "https://example.com", 55123, "desktop-user", "secret-0123456789abcdef0123456789abcdef", nil); err == nil {
+	if _, err := registerTrayBridgeOnce(context.Background(), client, "https://example.com", 55123, "desktop-user", "secret-0123456789abcdef0123456789abcdef", nil); err == nil {
 		t.Fatal("non-loopback origin was accepted")
+	}
+}
+
+func TestHasLocalCLISessionHistory(t *testing.T) {
+	empty := t.TempDir()
+	t.Setenv("USERPROFILE", empty)
+	if hasLocalCLISessionHistory("antigravity_cli") || hasLocalCLISessionHistory("claude_cli") {
+		t.Fatal("empty profile should not report CLI session history")
+	}
+	brainSession := filepath.Join(empty, ".gemini", "antigravity-cli", "brain", "conv-1")
+	if err := os.MkdirAll(brainSession, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if !hasLocalCLISessionHistory("antigravity_cli") {
+		t.Fatal("expected antigravity_cli session history to be detected")
+	}
+	claudeProj := filepath.Join(empty, ".claude", "projects", "demo")
+	if err := os.MkdirAll(claudeProj, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if !hasLocalCLISessionHistory("claude_cli") {
+		t.Fatal("expected claude_cli session history to be detected")
+	}
+}
+
+func TestTrayBridgeLiveStatusTransitions(t *testing.T) {
+	setTrayBridgeStatus(false, false, "")
+	if st := currentTrayBridgeStatus(); st.Configured || st.Connected {
+		t.Fatalf("expected unconfigured/disconnected, got %+v", st)
+	}
+	setTrayBridgeStatus(true, false, "connection refused")
+	if st := currentTrayBridgeStatus(); !st.Configured || st.Connected || st.LastError != "connection refused" {
+		t.Fatalf("expected configured/disconnected with error, got %+v", st)
+	}
+	setTrayBridgeStatus(true, true, "")
+	if st := currentTrayBridgeStatus(); !st.Configured || !st.Connected || st.LastError != "" {
+		t.Fatalf("expected configured/connected, got %+v", st)
 	}
 }

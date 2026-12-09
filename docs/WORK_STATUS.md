@@ -1,3 +1,21 @@
+# 완료 — 2026-12-10 재부팅·자동 업데이트 후 트레이 CLI 브리지 자동 연결 복구 및 최초 실행 CLI 자동 예열 (v1.15.68)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.68` / 트레이 `1.15.68` / Android `1.8.15` (`versionCode 195`).
+- **원인**:
+  1. UAC가 꺼져 있거나 관리자 계정으로 로그인된 PC에서 재부팅 시 `HKLM\...\Run`이 `OnTechChat.Server.exe --tray --startup`을 실행하면 `isAdmin()`이 참으로 판정되어 Explorer 토큰 복제 재실행을 무한 반복하다 트레이가 시작되지 못했음.
+  2. `SYSTEM`(Session 0) 예약 작업으로 실행되는 자동 업데이트(`OnTechChatServerAutoUpdate`)가 업데이트 중 Session 1의 트레이를 종료한 뒤 `GetShellWindow()` 실패(Session 0에는 Explorer 없음)로 트레이를 다시 띄우지 못해 CLI 브리지 연결이 끊긴 상태로 남았음.
+  3. 부팅 직후 환경변수 미준비/서비스 지연 시 브리지 재연결 주기와 서버 유효시간 여유가 짧았고, 최초 실행 시 CLI 런타임(특히 Antigravity `agy`)이 콜드 스타트 상태여서 첫 AI 응답이 느렸음.
+- **1) 재부팅 · 자동 업데이트 후 트레이 및 CLI 브리지 자동 연결 복구** (`installer/windows_api.go`, `installer/main_windows.go`, `installer/tray_windows.go`, `installer/cli_bridge_windows.go`, `installer/lifecycle_windows.go`, `tray/cli_bridge_windows.go`, `tray/main_windows.go`, `server/cli_bridge.go`, `server/ai_antigravity.go`):
+  - `isElevatedSplitToken()` (`TokenElevationType == TokenElevationTypeFull`) 검사 및 `--tray-direct` 플래그를 도입해 UAC 해제·관리자 계정 재부팅 시 무한 재실행을 원천 차단하고, `--startup` 초기 로그인 중 Explorer가 아직 준비되지 않았을 때도 트레이가 종료되지 않고 바로 시작되도록 보강.
+  - Session 0(`SYSTEM`) 자동 업데이트·설치 시 `GetShellWindow()==0`이면 `WTSGetActiveConsoleSessionId` + `WTSQueryUserToken` + `CreateProcessAsUserW`로 활성 콘솔 세션(Session 1+)에 트레이를 자동 재시작(`desktopUserFromExplorer`도 동일 폴백 지원).
+  - 트레이 CLI 탐색에 `SHGetFolderPathW`(`USERPROFILE`/`LOCALAPPDATA`/`APPDATA`) 폴백 추가, 미연결 시 **2초 간격 고속 재연결**(연결 후 5초), 서버 브리지 유효시간 `45초 → 90초` 확대, 트레이 우클릭 메뉴에 실제 연결 상태(`✓ 로컬 AI CLI 연결됨` / `⚠ 로컬 AI CLI 연결 대기 중…`) 실시간 표시.
+- **2) 프로그램 최초 실행 시 CLI 세션 기록 감지 및 자동 백그라운드 예열** (`server/cli_bridge.go`, `server/main.go`, `tray/cli_bridge_windows.go`):
+  - 서버 등록 응답(`POST /api/internal/cli-bridge/register`)에 기존 AI 세션 기록(`AIRequests`·`AgentJobs`·AI 대화방 메시지) 유무에 따른 `warmup_providers` 포함, 서버 시작 시 `codex_cli` 사용 기록이 있으면 백그라운드 예열(`codex --version`).
+  - 트레이 최초 실행 시 로컬 CLI 세션 기록(`~/.gemini/antigravity-cli/brain`·`conversations`·`settings.json`, `~/.claude/projects`·`history.jsonl`) 또는 서버 `warmup_providers`가 있으면 프로세스당 1회 백그라운드 비과금 예열(`agy models` / `claude --version`, 숨김 창)을 자동 수행해 첫 AI 채팅 응답 속도 개선.
+- **검증 및 배포 파일** (실제 운영 PC에서 `v1.15.68` 업데이트 후 PC 재부팅 및 자동 업데이트 직후 트레이 자동 기동·`✓ 로컬 AI CLI 연결됨`·첫 AI 응답 속도 확인 필요):
+  - `tray` 전체 단위 테스트(`TestHasLocalCLISessionHistory`, `TestTrayBridgeLiveStatusTransitions`, `TestTrayCLIBridgeRegistersOverSelfSignedLoopbackHTTPS` 포함 `1.425s`), `server` 테스트(`TestCLIBridgeWarmupProvidersFollowsAISessionHistory`, `TestCLIBridgeRegistrationAuthAndExecution`, Antigravity/Browser 포함 `1.288s`), `installer` 테스트(`TestUnifiedRuntimeDispatch`, `TestTrayEndpoint` 포함 `0.359s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.68` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.68-x64.exe`: SHA256 `8ecb8219fe6286d114ad38b99b65576bdf7373203a453b7ad5099086c51625b3`.
+
 # 완료 — 2026-12-10 서버·앱 처음 사용자를 위한 대화형 사용 도움말 · 시작 가이드 추가 (v1.15.67)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.67` / 트레이 `1.15.67` / Android `1.8.15` (`versionCode 195`).

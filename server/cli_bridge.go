@@ -19,6 +19,7 @@ import (
 )
 
 const cliBridgePrefix = "bridge://"
+const cliBridgeFreshWindow = 90 * time.Second
 
 type cliBridgeFileConfig struct {
 	Enabled  bool   `json:"enabled"`
@@ -77,7 +78,7 @@ func activeCLIBridgeExecutable(providerType string) (string, bool) {
 	}
 	activeCLIBridge.mu.RLock()
 	defer activeCLIBridge.mu.RUnlock()
-	if activeCLIBridge.port <= 0 || activeCLIBridge.secret == "" || time.Since(activeCLIBridge.updatedAt) > 45*time.Second {
+	if activeCLIBridge.port <= 0 || activeCLIBridge.secret == "" || time.Since(activeCLIBridge.updatedAt) > cliBridgeFreshWindow {
 		return "", false
 	}
 	exe := strings.TrimSpace(activeCLIBridge.providers[providerType])
@@ -115,6 +116,89 @@ func parseCLIBridgeExecutable(raw string) (providerType string, displayPath stri
 		return "", "", false
 	}
 	return pt, dp, true
+}
+
+func hasExistingAISession(st *State) bool {
+	if st == nil {
+		return false
+	}
+	if len(st.AIRequests) > 0 || len(st.AgentJobs) > 0 {
+		return true
+	}
+	aiRooms := map[string]bool{}
+	for id, r := range st.Rooms {
+		if r.Kind == "ai" {
+			aiRooms[id] = true
+		}
+	}
+	if len(aiRooms) == 0 {
+		return false
+	}
+	for _, m := range st.Messages {
+		if aiRooms[m.RoomID] {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) cliBridgeWarmupProviders() []string {
+	if !a.cfg.AI.Enabled {
+		return nil
+	}
+	hasSession := false
+	_ = a.store.view(func(st *State) error {
+		hasSession = hasExistingAISession(st)
+		return nil
+	})
+	if !hasSession {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, p := range a.cfg.AI.Providers {
+		if !p.Enabled {
+			continue
+		}
+		if (p.Type == "antigravity_cli" || p.Type == "claude_cli") && !seen[p.Type] {
+			seen[p.Type] = true
+			out = append(out, p.Type)
+		}
+	}
+	return out
+}
+
+// startStartupCLIWarmup pre-warms server-local Codex CLI in the background when
+// existing AI session history is present so the first response after boot is fast.
+func (a *App) startStartupCLIWarmup() {
+	if !a.cfg.AI.Enabled {
+		return
+	}
+	hasSession := false
+	_ = a.store.view(func(st *State) error {
+		hasSession = hasExistingAISession(st)
+		return nil
+	})
+	if !hasSession {
+		return
+	}
+	for _, p := range a.cfg.AI.Providers {
+		if !p.Enabled || p.Type != "codex_cli" {
+			continue
+		}
+		exe, ok := resolveAIConfigurationExecutable(p)
+		if !ok || strings.HasPrefix(exe, cliBridgePrefix) {
+			continue
+		}
+		a.wg.Add(1)
+		go func(execPath string) {
+			defer a.wg.Done()
+			ctx, cancel := context.WithTimeout(a.ctx, 20*time.Second)
+			defer cancel()
+			_, _, _ = (execAICommandRunner{}).Run(ctx, execPath, []string{"--version"}, "", "")
+		}(exe)
+		break
+	}
 }
 
 func (a *App) registerCLIBridge(w http.ResponseWriter, r *http.Request) {
@@ -161,14 +245,17 @@ func (a *App) registerCLIBridge(w http.ResponseWriter, r *http.Request) {
 	activeCLIBridge.providers = cleanProviders
 	activeCLIBridge.updatedAt = time.Now()
 	activeCLIBridge.mu.Unlock()
-	respond(w, 200, map[string]any{"ok": true})
+	respond(w, 200, map[string]any{
+		"ok":               true,
+		"warmup_providers": a.cliBridgeWarmupProviders(),
+	})
 }
 
 func runViaCLIBridge(ctx context.Context, providerType string, args []string, stdin string) ([]byte, []byte, error) {
 	activeCLIBridge.mu.RLock()
 	port := activeCLIBridge.port
 	secret := activeCLIBridge.secret
-	fresh := port > 0 && secret != "" && time.Since(activeCLIBridge.updatedAt) <= 45*time.Second
+	fresh := port > 0 && secret != "" && time.Since(activeCLIBridge.updatedAt) <= cliBridgeFreshWindow
 	activeCLIBridge.mu.RUnlock()
 	if !fresh {
 		return nil, nil, errors.New("트레이 로컬 AI CLI 브리지가 연결되어 있지 않습니다. 서버 PC 트레이가 실행 중인지 확인하세요.")
@@ -318,7 +405,7 @@ func callCLIBridgeBrowser(ctx context.Context, br bridgeBrowserRequest) (bridgeB
 	activeCLIBridge.mu.RLock()
 	port := activeCLIBridge.port
 	secret := activeCLIBridge.secret
-	fresh := port > 0 && secret != "" && time.Since(activeCLIBridge.updatedAt) <= 45*time.Second
+	fresh := port > 0 && secret != "" && time.Since(activeCLIBridge.updatedAt) <= cliBridgeFreshWindow
 	activeCLIBridge.mu.RUnlock()
 	if !fresh {
 		return out, errors.New("트레이 로컬 AI CLI 브리지가 연결되어 있지 않습니다. 서버 PC 트레이 우클릭 → 「로컬 AI CLI 연결」을 켜고 트레이가 실행 중인지 확인하세요.")

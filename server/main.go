@@ -177,6 +177,7 @@ func serveGeneration(ctx context.Context, c Config, ready func()) (Config, bool,
 	stopHTTPS := a.startAutoHTTPS()
 	defer stopHTTPS()
 	a.startWorkers()
+	a.startStartupCLIWarmup()
 	done := make(chan struct{})
 	shutdownDone := make(chan struct{})
 	var next Config
