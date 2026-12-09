@@ -149,7 +149,7 @@ func TestAIAttachmentUploadClearAndAssets(t *testing.T) {
 	if _, e := os.Stat(filepath.Join(a.cfg.DataDir, "files", id)); !os.IsNotExist(e) {
 		t.Fatal("cleared image remains on disk")
 	}
-	for _, path := range []string{"/navigation.js", "/composer.js", "/composer.css", "/conversation-auto.js", "/location-map.js", "/vendor/leaflet.js", "/vendor/leaflet.css"} {
+	for _, path := range []string{"/navigation.js", "/composer.js", "/composer.css", "/help.js", "/conversation-auto.js", "/location-map.js", "/vendor/leaflet.js", "/vendor/leaflet.css"} {
 		res, e := s.Client().Get(s.URL + path)
 		if e != nil {
 			t.Fatal(e)

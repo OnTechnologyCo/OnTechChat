@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const trayVersion = "1.15.66"
+const trayVersion = "1.15.67"
 const serviceName = "OnTechChatServer"
 const windowClass = "OnTechChat.Tray.Window.v1"
 const mutexName = `Local\OnTechChatServer.Tray.v1`
@@ -98,6 +98,13 @@ func settingsURL(origin string) (string, error) {
 		return "", e
 	}
 	return base + "?settings=1", nil
+}
+func helpURL(origin string) (string, error) {
+	base, e := validateLocalURL(origin)
+	if e != nil {
+		return "", e
+	}
+	return base + "?help=1", nil
 }
 func statusDescription(s serviceState, origin string) string {
 	out := fmt.Sprintf("%s\n접속 주소: %s\n\n서버: Windows 부팅 시 자동 실행\n트레이: 사용자 로그인 시 표시\n트레이를 종료해도 서버는 계속 실행됩니다.\n\nOnTech Chat Tray %s", s.text(), origin, trayVersion)

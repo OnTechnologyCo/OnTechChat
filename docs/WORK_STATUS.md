@@ -1,3 +1,19 @@
+# 완료 — 2026-12-10 서버·앱 처음 사용자를 위한 대화형 사용 도움말 · 시작 가이드 추가 (v1.15.67)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.67` / 트레이 `1.15.67` / Android `1.8.15` (`versionCode 195`).
+- **변경 내용** (`server/web/help.js`, `server/web/index.html`, `server/web/messenger.js`, `server/web/messenger.css`, `server/app.go`, `tray/model.go`, `tray/main_windows.go`, `tray/model_test.go`, `server/ai_media_test.go`):
+  - **대화형 사용 도움말 모달 (`server/web/help.js`)**: 키워드 실시간 검색과 6개 카테고리 탭(`처음 시작`, `채팅 · 파일`, `위치 공유`, `AI · 에이전트`, `서버 · 관리자`, `자주 묻는 질문`)으로 서버·웹·Android 앱 사용법과 문제 해결 안내를 알기 쉽게 제공.
+  - 로그인 후에는 권한에 맞는 빠른 바로가기 버튼(`위치 공유 설정 열기`, `AI 프로필 · 예약 보기`, 관리자 `사용자 관리 열기`, 최고관리자 `서버 설정 열기`)을 하단에 함께 제공.
+  - **어디서나 열 수 있는 4곳 진입점**:
+    1. 로그인 화면 하단 「처음 사용하시나요? 사용 도움말 보기」 (로그인 전에도 `INITIAL-LOGIN.txt` 확인·앱 연결 방법 열람 가능)
+    2. 메뉴 · 설정 화면 상단 「사용 도움말 · 시작 가이드」 버튼 (PC 웹·Android 앱 WebView 공통)
+    3. PC 웰컴 화면 「사용 도움말」 버튼
+    4. Windows 트레이 우클릭 메뉴 「사용 도움말 열기」 (`/?help=1` 직접 열기)
+  - 표준 `<dialog>` 기반으로 Android 뒤로 가기(`navigation.js`)가 모달 닫기로 자연스럽게 동작.
+- **검증 및 배포 파일** (실제 서버 PC·Android 앱에서 `v1.15.67` 업데이트 후 로그인 화면·메뉴·트레이 도움말 열기 확인 필요):
+  - `node --check server/web/help.js`·`messenger.js`, `tray` 전체 단위 테스트(`TestHelpURL` 포함 `1.454s`), `server` 테스트(`TestAIAttachmentOwnershipVisionAndDeletedSource` `/help.js` HTTP 200 검증 포함 `0.796s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.67` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.67-x64.exe`: SHA256 `a786824f1577203dae2114ac40d82831b205e020fd141cfc339e9d421a881eaa`.
+
 # 완료 — 2026-12-09 AI 응답 대기 시간 확대(기존 서버 자동 업그레이드) 및 실시간 작업 상태 모니터링 UI (v1.15.66)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.66` / 트레이 `1.15.66` / Android `1.8.15` (`versionCode 195`).

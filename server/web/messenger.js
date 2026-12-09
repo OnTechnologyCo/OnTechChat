@@ -117,6 +117,7 @@ async function enter(user){
  switchTab('friends',false);connectEvents();await Promise.all([refreshFriends(),refreshRooms(),refreshAICatalog(),refreshAIFriends()]);
  const query=new URLSearchParams(location.search),room=roomList.find(r=>r.id===query.get('room'));if(room)await selectRoom(room,false);
  if(user.role==='superadmin'&&query.get('settings')==='1')await showSettings();
+ if(query.get('help')==='1'&&typeof openHelpGuide==='function')openHelpGuide(query.get('tab')||'start');
 }
 function setConnection(text,ok){$('connection').textContent=text;$('connection').classList.toggle('connected',!!ok);}
 function scheduleSync(){clearTimeout(syncTimer);syncTimer=setTimeout(async()=>{if(!currentUser)return;try{await Promise.all([refreshFriends(),refreshRooms(),refreshAICatalog(),refreshAIFriends()]);if(currentRoom&&!document.hidden)await reloadMessages();}catch(e){toast(e.message);}},180);}

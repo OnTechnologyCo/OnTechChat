@@ -105,6 +105,9 @@ body{letter-spacing:-.018em}
 .chat-welcome p{font-size:13.5px;line-height:1.8;color:#64748b;margin:2px 0}
 .chat-welcome .eyebrow{font-size:10px;letter-spacing:.22em;margin:0;color:#2563eb}
 .chat-welcome button{margin-top:8px;font-size:13px;padding:11px 22px;border-radius:999px}
+.welcome-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.login-help-link{display:block;width:100%;margin-top:8px;text-align:center;color:#2563eb;font-weight:650;font-size:12.5px;padding:6px 4px}
+.login-help-link:hover{text-decoration:underline;background:transparent}
 
 .chat-header{padding:12px 20px;background:rgba(255,255,255,.88);backdrop-filter:blur(12px);border-bottom:1px solid #e2e8f0;min-height:70px;justify-content:flex-start;gap:10px}
 .chat-peer{display:flex;align-items:center;gap:11px;background:transparent;padding:2px 0;border-radius:10px;min-width:0;text-align:left;flex:1;color:var(--ink)}
@@ -166,6 +169,8 @@ body{letter-spacing:-.018em}
 .preference-row:hover{background:#f8fafc;border-color:#cbd5e1}
 .preference-row.location-pref-row{background:linear-gradient(135deg,#f0fdfa 0%,#eff6ff 100%);border-color:#99f6e4;color:#0f766e}
 .preference-row.location-pref-row:hover{border-color:#5eead4}
+.preference-row.help-pref-row{background:linear-gradient(135deg,#eff6ff 0%,#eef2ff 100%);border-color:#bfdbfe;color:#1d4ed8}
+.preference-row.help-pref-row:hover{border-color:#93c5fd}
 
 .settings-menu{padding:4px 0}
 .settings-menu>button{display:block;text-align:left;width:100%;background:#fff;border-radius:13px;padding:13px 14px;margin:3px 0;border:1px solid transparent;font-size:14px;font-weight:600;color:#0f172a}
@@ -326,6 +331,31 @@ body{letter-spacing:-.018em}
 .ai-schedule-prompt{margin:2px 0 4px;font-size:12px;color:#334155;line-height:1.45;overflow-wrap:anywhere}
 .ai-schedule-actions{display:flex;gap:8px;align-items:center}
 .ai-schedule-actions button{font-size:12px;padding:5px 10px}
+
+/* 사용 도움말 · 시작 가이드 */
+#dialog.help-dialog{width:760px;max-width:96vw;max-height:92dvh}
+.help-guide{display:flex;flex-direction:column;gap:12px}
+.help-search-row{display:flex}
+.help-search-input{width:100%;margin:0;padding:10px 14px;border-radius:12px;border:1px solid #cbd5e1;background:#f8fafc;font-size:13.5px}
+.help-search-input:focus{background:#ffffff;border-color:#2563eb;outline:none;box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+.help-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.help-tab{padding:7px 12px;border-radius:999px;border:1px solid #e2e8f0;background:#ffffff;color:#475569;font-size:12px;font-weight:650;cursor:pointer}
+.help-tab:hover{border-color:#bfdbfe;color:#1d4ed8;background:#eff6ff}
+.help-tab.active{background:linear-gradient(135deg,#2563eb 0%,#3b82f6 100%);color:#ffffff;border-color:transparent;box-shadow:0 3px 10px rgba(37,99,235,.2)}
+.help-content{display:flex;flex-direction:column;gap:10px}
+.help-section-hero{padding:14px 16px;border-radius:14px;background:linear-gradient(135deg,#eff6ff 0%,#f0fdfa 100%);border:1px solid #dbeafe}
+.help-hero-badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#2563eb;color:#ffffff;font-size:10px;font-weight:800;letter-spacing:.08em}
+.help-section-hero h3{margin:6px 0 4px;font-size:17px;color:#0f172a}
+.help-section-hero p{margin:0;font-size:12.5px;line-height:1.6;color:#475569}
+.help-card{background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;padding:13px 15px}
+.help-card-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.help-card-badge{font-size:10.5px;font-weight:750;padding:2px 8px;border-radius:999px;background:#eef2ff;color:#4338ca}
+.help-card h4{margin:0;font-size:14px;font-weight:700;color:#0f172a;line-height:1.4}
+.help-steps{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:13px;line-height:1.6;color:#334155}
+.help-steps li{overflow-wrap:anywhere}
+.help-empty{padding:28px 14px;text-align:center;color:#64748b;font-size:13px;background:#f8fafc;border-radius:12px;border:1px dashed #cbd5e1;margin:0}
+.help-quick-actions{display:flex;gap:8px;flex-wrap:wrap;padding-top:10px;border-top:1px solid #e2e8f0}
+.help-quick-actions button{font-size:12.5px;padding:8px 14px;border-radius:11px}
 
 @media(max-width:760px){
   .workspace{display:block;height:100dvh;position:relative}

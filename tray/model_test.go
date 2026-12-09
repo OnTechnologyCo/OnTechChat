@@ -41,6 +41,12 @@ func TestSettingsURL(t *testing.T) {
 		t.Fatal(u, e)
 	}
 }
+func TestHelpURL(t *testing.T) {
+	u, e := helpURL("http://127.0.0.1:8787")
+	if e != nil || u != "http://127.0.0.1:8787/?help=1" {
+		t.Fatal(u, e)
+	}
+}
 func TestStates(t *testing.T) {
 	for _, c := range []struct {
 		s   serviceState

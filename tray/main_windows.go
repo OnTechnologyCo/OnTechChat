@@ -46,6 +46,7 @@ const (
 	idCLIBridge    = 113
 	idServerUpdate = 114
 	idAIBrowser    = 115
+	idHelp         = 116
 )
 
 type point struct{ X, Y int32 }
@@ -181,7 +182,7 @@ func (a *trayUI) makeMenu() (uintptr, error) {
 		text  string
 		flags uintptr
 	}{
-		{0, a.state.text() + " · v" + trayVersion, 2}, {idOpen, "채팅 화면 열기 (더블클릭)", 0}, {idSettings, "서버 설정 열기", 0}, {idCopy, "접속 주소 복사", 0},
+		{0, a.state.text() + " · v" + trayVersion, 2}, {idOpen, "채팅 화면 열기 (더블클릭)", 0}, {idSettings, "서버 설정 열기", 0}, {idHelp, "사용 도움말 열기", 0}, {idCopy, "접속 주소 복사", 0},
 		{0, "", 0x800}, {idStart, "서버 시작", 0}, {idRestart, "서버 재시작", 0}, {idStop, "서버 중지", 0}, {idLogs, "서버 로그 보기", 0},
 		{0, "", 0x800}, {idCLIBridge, bridgeText, 0}, {idAIBrowser, "AI 전용 브라우저 열기 (로그인·인증)", 0}, {idCodexLogin, "서버용 Codex 로그인…", 0}, {idServerUpdate, "서버 업데이트 확인…", 0}, {idFirewall, "방화벽·포트 설정…", 0},
 		{0, "", 0x800}, {idExit, "트레이 닫기 (서버 유지)", 0},
@@ -224,6 +225,12 @@ func (a *trayUI) command(id uintptr) {
 	case idSettings:
 		var u string
 		u, err = settingsURL(a.origin)
+		if err == nil {
+			err = a.open(u)
+		}
+	case idHelp:
+		var u string
+		u, err = helpURL(a.origin)
 		if err == nil {
 			err = a.open(u)
 		}
