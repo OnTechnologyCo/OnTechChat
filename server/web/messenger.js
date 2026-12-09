@@ -3,7 +3,7 @@ let friendList=[], currentTab='friends', previousMainTab='friends', syncTimer=nu
 let displayedMessages=[], loadingOlder=false, pageHasMore=false, readSending=0, lastReadSent=0;
 const drafts=new Map();
 let aiCatalog={enabled:false,default_model_id:'',models:[]},aiFriends=[],activeAIRequest=null,aiPollTimer=null;
-let activeAgentJob=null,agentPollTimer=null;
+let activeAgentJob=null,agentPollTimer=null,aiElapsedTimer=null,aiLogOpen=false;
 $('notification-options-button').addEventListener('click',()=>{
  if(/OnTechChatAndroid\/1\.[1-9]/.test(navigator.userAgent)) location.href='ontechchat://notification-settings';
  else toast('Android 앱 1.1.0 이상에서 메뉴 → 알림 미리보기·소리를 열어 주세요.');
@@ -111,7 +111,7 @@ function avatarNode(user,size='',kind='',presence=''){
 }
 let sseReconnectTimer=null,sseOfflineTimer=null,sseRetryDelay=2000,lastSSEAt=0;
 function clearSSETimers(){clearTimeout(sseReconnectTimer);clearTimeout(sseOfflineTimer);sseReconnectTimer=sseOfflineTimer=null;}
-function resetMessenger(){clearAvatarCache();if($('header-avatar')){$('header-avatar').dataset.avatarBase='';$('header-avatar').dataset.avatarPresence='';}if(typeof clearComposerDrafts==='function')clearComposerDrafts();if(typeof resetAutoHelp==='function')resetAutoHelp();if(typeof closeConversationHelp==='function')closeConversationHelp();messengerEpoch++;clearSSETimers();lastSSEAt=0;sseRetryDelay=2000;friendList=[];aiFriends=[];friendsSerial++;roomsSerial++;clearTimeout(syncTimer);clearTimeout(aiPollTimer);clearTimeout(agentPollTimer);aiPollTimer=agentPollTimer=null;activeAIRequest=activeAgentJob=null;aiCatalog={enabled:false,default_model_id:'',models:[]};displayedMessages=[];drafts.clear();currentTab='friends';previousMainTab='friends';$('workspace').classList.remove('chat-open');$('friend-list').replaceChildren();$('my-profile').replaceChildren();$('settings-profile').replaceChildren();$('ai-tab-friends')?.replaceChildren();$('ai-room-list')?.replaceChildren();$('list-search').value='';$('ai-controls').hidden=true;syncAITabAvailability();lastReadSent=readSending=0;}
+function resetMessenger(){clearAvatarCache();if($('header-avatar')){$('header-avatar').dataset.avatarBase='';$('header-avatar').dataset.avatarPresence='';}if(typeof clearComposerDrafts==='function')clearComposerDrafts();if(typeof resetAutoHelp==='function')resetAutoHelp();if(typeof closeConversationHelp==='function')closeConversationHelp();messengerEpoch++;clearSSETimers();lastSSEAt=0;sseRetryDelay=2000;friendList=[];aiFriends=[];friendsSerial++;roomsSerial++;clearTimeout(syncTimer);clearTimeout(aiPollTimer);clearTimeout(agentPollTimer);clearInterval(aiElapsedTimer);aiPollTimer=agentPollTimer=aiElapsedTimer=null;activeAIRequest=activeAgentJob=null;aiLogOpen=false;aiCatalog={enabled:false,default_model_id:'',models:[]};displayedMessages=[];drafts.clear();currentTab='friends';previousMainTab='friends';$('workspace').classList.remove('chat-open');$('friend-list').replaceChildren();$('my-profile').replaceChildren();$('settings-profile').replaceChildren();$('ai-tab-friends')?.replaceChildren();$('ai-room-list')?.replaceChildren();$('list-search').value='';$('ai-controls').hidden=true;if($('ai-activity-log')){$('ai-activity-log').hidden=true;$('ai-activity-log').replaceChildren();}syncAITabAvailability();lastReadSent=readSending=0;}
 async function enter(user){
  currentUser=user;$('login-screen').hidden=true;$('workspace').hidden=false;$('account-name').textContent=user.username;$('admin-button').hidden=!['admin','superadmin'].includes(user.role);$('settings-button').hidden=user.role!=='superadmin';
  switchTab('friends',false);connectEvents();await Promise.all([refreshFriends(),refreshRooms(),refreshAICatalog(),refreshAIFriends()]);
@@ -262,11 +262,11 @@ function renderAITab(){
  for(const room of rooms)list.append(renderRoomItem(room));
  if(!rooms.length&&!aiRows.length)list.append(el('p','list-empty',q?'검색된 AI 대화가 없습니다.':'위 버튼으로 새 AI 대화를 시작해 보세요.'));
 }
-async function selectRoom(room,navigate=true){if(!room||!currentUser)return;if(currentRoom)drafts.set(currentRoom.id,$('message-text').value);if(currentRoom?.id!==room.id){displayedMessages=[];lastReadSent=0;loadingSerial++;clearTimeout(aiPollTimer);clearTimeout(agentPollTimer);aiPollTimer=agentPollTimer=null;activeAIRequest=activeAgentJob=null;}
+async function selectRoom(room,navigate=true){if(!room||!currentUser)return;if(currentRoom)drafts.set(currentRoom.id,$('message-text').value);if(currentRoom?.id!==room.id){displayedMessages=[];lastReadSent=0;loadingSerial++;clearTimeout(aiPollTimer);clearTimeout(agentPollTimer);clearInterval(aiElapsedTimer);aiPollTimer=agentPollTimer=aiElapsedTimer=null;activeAIRequest=activeAgentJob=null;aiLogOpen=false;if($('ai-activity-log')){$('ai-activity-log').hidden=true;$('ai-activity-log').replaceChildren();}}
  if(typeof resetAutoHelp==='function')resetAutoHelp();currentRoom=room;$('message-text').value=drafts.get(room.id)||'';$('workspace').classList.add('chat-open');$('chat-welcome').hidden=true;document.querySelector('.chat-header').hidden=false;$('messages').hidden=false;$('new-message-jump').hidden=true;updateChatHeader();sizeComposer();renderRooms();if(typeof renderComposerAttachments==='function')renderComposerAttachments();
  if(navigate&&location.protocol.startsWith('http'))history.pushState({room:room.id},'', '/?room='+encodeURIComponent(room.id));await reloadMessages(true);if(currentRoom?.id===room.id&&room.kind==='ai'){trackAIRequest(room.ai_request||null);trackAgentJob(room.agent_job||null);}
 }
-function closeConversation(navigate=true){if(typeof resetAutoHelp==='function')resetAutoHelp();if(currentRoom)drafts.set(currentRoom.id,$('message-text').value);currentRoom=null;loadingSerial++;displayedMessages=[];clearTimeout(aiPollTimer);clearTimeout(agentPollTimer);aiPollTimer=agentPollTimer=null;activeAIRequest=activeAgentJob=null;$('workspace').classList.remove('chat-open');$('chat-welcome').hidden=false;document.querySelector('.chat-header').hidden=true;$('messages').hidden=true;$('messages').replaceChildren();$('message-form').hidden=true;$('auth-note').hidden=true;$('ai-controls').hidden=true;$('new-message-jump').hidden=true;if(navigate)history.replaceState({tab:'chats'},'', '/');renderRooms();}
+function closeConversation(navigate=true){if(typeof resetAutoHelp==='function')resetAutoHelp();if(currentRoom)drafts.set(currentRoom.id,$('message-text').value);currentRoom=null;loadingSerial++;displayedMessages=[];clearTimeout(aiPollTimer);clearTimeout(agentPollTimer);clearInterval(aiElapsedTimer);aiPollTimer=agentPollTimer=aiElapsedTimer=null;activeAIRequest=activeAgentJob=null;aiLogOpen=false;$('workspace').classList.remove('chat-open');$('chat-welcome').hidden=false;document.querySelector('.chat-header').hidden=true;$('messages').hidden=true;$('messages').replaceChildren();$('message-form').hidden=true;$('auth-note').hidden=true;$('ai-controls').hidden=true;if($('ai-activity-log')){$('ai-activity-log').hidden=true;$('ai-activity-log').replaceChildren();}$('new-message-jump').hidden=true;if(navigate)history.replaceState({tab:'chats'},'', '/');renderRooms();}
 function updateChatHeader(){const r=currentRoom;if(!r)return;const ai=r.kind==='ai';$('room-title').textContent=r.name;$('room-kind').textContent=r.kind==='direct'?'1:1 CHAT':r.kind==='auth'?'PRIVATE INBOX':ai?'AI CHAT':'GROUP CHAT';const model=ai?effectiveAIModel(r):null;const peerPresence=r.kind==='direct'?(r.peer?.presence||'offline'):'';const aiMood=ai?currentAIMood():null;const aiPresence=ai?aiMood.presence:'';const aiSub=ai?[aiMood.label,currentAIStatusMessage()||(model?model.name+' · '+model.provider_name:'AI 모델 설정 확인')].filter(Boolean).join(' · '):'';$('room-description').textContent=r.kind==='auth'?'나에게만 보이는 수신 메일':r.kind==='direct'?(r.peer?.disabled?'사용 중지된 계정 · 새 메시지 전송 불가':presenceLabel(peerPresence)+' · '+(r.peer?.status_message||'@'+(r.peer?.username||''))):ai?aiSub:r.member_count+'명 참여';const avatarKind=r.kind==='auth'?'auth':r.kind==='chat'?'group':ai?'ai':'';const headerPresence=r.kind==='direct'?peerPresence:ai?aiPresence:'';const avatarPeer=r.peer||{display_name:r.name};const avatarRev=ai?currentAIAvatarRevision():(avatarPeer.avatar_revision||'');const baseKey=[avatarKind,avatarPeer.id||r.id,avatarPeer.avatar_color||'',avatarRev,shownName(avatarPeer)].join('|');const headerAvatar=$('header-avatar');if(headerAvatar.dataset.avatarBase!==baseKey){headerAvatar.dataset.avatarBase=baseKey;headerAvatar.dataset.avatarPresence=headerPresence;headerAvatar.replaceChildren(avatarNode(avatarPeer,'small',avatarKind,headerPresence));}else if(headerAvatar.dataset.avatarPresence!==headerPresence){headerAvatar.dataset.avatarPresence=headerPresence;const dot=headerAvatar.querySelector('.status-dot');if(dot&&headerPresence){dot.className='status-dot '+headerPresence;dot.title=presenceLabel(headerPresence);dot.setAttribute('aria-label',presenceLabel(headerPresence));}else{headerAvatar.replaceChildren(avatarNode(avatarPeer,'small',avatarKind,headerPresence));}}$('message-form').hidden=ai?r.can_send===false:(!isChat(r)||r.can_send===false);$('auth-note').hidden=r.kind!=='auth';$('members-button').hidden=ai;$('conversation-help-button').hidden=!isChat(r);$('clear-ai-chat').hidden=!(ai||['direct','chat','auth'].includes(r.kind));$('clear-ai-chat').textContent=r.kind==='auth'?'내용 삭제':'대화 삭제';$('attach-button').hidden=false;$('ai-controls').hidden=!ai;$('pin-room').textContent=r.pinned?'★':'☆';$('pin-room').setAttribute('aria-pressed',String(!!r.pinned));if(ai)renderAIControls();else{activeAIRequest=null;$('message-text').disabled=false;$('send-button').disabled=false;}if(typeof syncComposer==='function')syncComposer();}
 function renderTimeline(){if(currentRoom?.kind==='ai'){lastRenderedAIAvatarRev=currentAIAvatarRevision();lastRenderedAIName=currentAIName();}const holder=$('messages');holder.replaceChildren();if(pageHasMore&&displayedMessages.length)holder.append(action(loadingOlder?'불러오는 중…':'이전 대화 보기',loadOlder,'secondary older'));
  if(!displayedMessages.length)holder.append(el('p','empty',currentRoom?.kind==='auth'?'아직 수신한 메일이 없습니다.':'첫 메시지로 대화를 시작해 보세요.'));
@@ -494,13 +494,83 @@ function currentAIActivity(){
  const a=activeAgentJob,q=activeAIRequest;if(!a)return q?{kind:'ai',value:q}:null;if(!q)return{kind:'agent',value:a};
  return (a.created_at||0)>=(q.created_at||0)?{kind:'agent',value:a}:{kind:'ai',value:q};
 }
+function formatAIElapsed(startSec,endSec,active){
+ const base=Number(startSec)||0;
+ if(!base)return '';
+ const nowSec=active?Math.floor(Date.now()/1000):(Number(endSec)||Math.floor(Date.now()/1000));
+ const sec=Math.max(0,nowSec-base);
+ const h=Math.floor(sec/3600),m=Math.floor((sec%3600)/60),s=sec%60;
+ const pad=n=>String(n).padStart(2,'0');
+ const clock=h>0?`${h}:${pad(m)}:${pad(s)}`:`${pad(m)}:${pad(s)}`;
+ return active?`${clock} 경과`:`${clock} 소요`;
+}
+function syncAIElapsedTicker(active,startSec){
+ clearInterval(aiElapsedTimer);aiElapsedTimer=null;
+ if(!active||!startSec||currentRoom?.kind!=='ai')return;
+ aiElapsedTimer=setInterval(()=>{
+  const node=document.getElementById('ai-elapsed-text');
+  if(!node||currentRoom?.kind!=='ai'){clearInterval(aiElapsedTimer);aiElapsedTimer=null;return;}
+  node.textContent=formatAIElapsed(startSec,0,true);
+ },1000);
+}
 function renderAIRequestState(){
- if(currentRoom?.kind!=='ai')return;const status=$('ai-request-status'),activity=currentAIActivity();status.replaceChildren();
- if(!activity){$('ai-stop-button').hidden=true;$('ai-retry-button').hidden=true;updateAIComposer();return;}
+ if(currentRoom?.kind!=='ai'){clearInterval(aiElapsedTimer);aiElapsedTimer=null;if($('ai-activity-log'))$('ai-activity-log').hidden=true;return;}
+ const status=$('ai-request-status'),logBtn=$('ai-log-toggle'),logBox=$('ai-activity-log'),activity=currentAIActivity();
+ status.replaceChildren();
+ if(!activity){
+  clearInterval(aiElapsedTimer);aiElapsedTimer=null;
+  $('ai-stop-button').hidden=true;$('ai-retry-button').hidden=true;
+  if(logBtn){logBtn.hidden=true;logBtn.setAttribute('aria-expanded','false');}
+  if(logBox){logBox.hidden=true;logBox.replaceChildren();}
+  updateAIComposer();return;
+ }
  const q=activity.value,agent=activity.kind==='agent',active=agent?['queued','planning','running'].includes(q.status):['queued','running'].includes(q.status);
- const labels=agent?{queued:'대기 중',planning:'요청 판단 중…',running:'안전 작업 실행 중…',completed:'완료',failed:'실패',cancelled:'중지됨',interrupted:'서버 변경으로 중단됨'}:{queued:'대기 중',running:'답변 생성 중…',completed:'완료',failed:'실패',cancelled:'중지됨',interrupted:'서버 변경으로 중단됨'};
- status.append(document.createTextNode((labels[q.status]||q.status)+(q.error?' · '+q.error:'')));
+ const labels=agent?{queued:'대기 중',planning:'작업 계획 중…',running:'작업 실행 중…',completed:'완료',failed:'실패',cancelled:'중지됨',interrupted:'서버 변경으로 중단됨'}:{queued:'대기 중',running:'답변 생성 중…',completed:'완료',failed:'실패',cancelled:'중지됨',interrupted:'서버 변경으로 중단됨'};
+ const startSec=q.started_at||q.created_at||0;
+ const head=el('span','ai-status-main');
+ const dot=el('i','ai-status-dot '+(active?'active':q.status==='failed'?'failed':q.status==='completed'?'completed':'idle'));
+ head.append(dot,el('strong','',labels[q.status]||q.status));
+ const metaParts=[];
+ if(agent&&(q.turns>0||q.tool_count>0)){
+  const t=[];
+  if(q.turns>0)t.push(`단계 ${q.turns}`);
+  if(q.tool_count>0)t.push(`도구 ${q.tool_count}회`);
+  metaParts.push(t.join(' · '));
+ }
+ const elapsedText=formatAIElapsed(startSec,q.finished_at||0,active);
+ if(metaParts.length)head.append(el('span','ai-status-meta',' · '+metaParts.join(' · ')));
+ if(elapsedText){
+  const elapsedSpan=el('span','ai-status-elapsed',elapsedText);
+  elapsedSpan.id='ai-elapsed-text';
+  head.append(document.createTextNode(' · '),elapsedSpan);
+ }
+ status.append(head);
+ const logs=agent&&Array.isArray(q.log)?q.log:[];
+ const latestLog=logs.length?logs[logs.length-1]:'';
+ if(q.error){
+  status.append(el('span','ai-status-latest error',' · '+q.error));
+ }else if(active&&latestLog){
+  status.append(el('span','ai-status-latest',latestLog));
+ }
  if(agent&&Array.isArray(q.artifact_ids)&&q.artifact_ids.length){const links=el('span','agent-artifacts');q.artifact_ids.forEach((id,i)=>{const a=el('a','',`산출물 ${i+1}`);a.href='/api/agent/artifacts/'+encodeURIComponent(id);a.download='';links.append(a);});status.append(links);}
+ if(logBtn){
+  logBtn.hidden=!logs.length;
+  logBtn.textContent=aiLogOpen?'로그 접기':`진행 로그 (${logs.length})`;
+  logBtn.setAttribute('aria-expanded',String(aiLogOpen&&logs.length>0));
+ }
+ if(logBox){
+  if(aiLogOpen&&logs.length){
+   logBox.replaceChildren();
+   const ul=el('ul','ai-activity-list');
+   logs.forEach((line,i)=>{const li=el('li',i===logs.length-1&&active?'current':'',line);ul.append(li);});
+   logBox.append(ul);
+   logBox.hidden=false;
+   logBox.scrollTop=logBox.scrollHeight;
+  }else{
+   logBox.hidden=true;
+  }
+ }
+ syncAIElapsedTicker(active,startSec);
  $('ai-stop-button').hidden=!active;$('ai-retry-button').hidden=!q||q.status==='completed'||active;updateAIComposer();
 }
 function trackAIRequest(q){
@@ -531,6 +601,7 @@ $('native-push-refresh-button')?.addEventListener('click',()=>nativeFeature('pus
 $('native-reload-button')?.addEventListener('click',()=>nativeFeature('reload-web'));
 $('native-conn-diag-button')?.addEventListener('click',()=>nativeFeature('connection-diagnostics'));
 $('native-startup-diag-button')?.addEventListener('click',()=>nativeFeature('startup-diagnostics'));
+$('ai-log-toggle')?.addEventListener('click',()=>{aiLogOpen=!aiLogOpen;renderAIRequestState();});
 $('ai-stop-button').addEventListener('click',async()=>{const activity=currentAIActivity(),room=currentRoom;if(!activity||!room)return;const q=activity.value;try{if(activity.kind==='agent'){if(!['queued','planning','running'].includes(q.status))return;trackAgentJob(await api('/agent/jobs/'+encodeURIComponent(q.id)+'/cancel','POST',{}));}else{if(!['queued','running'].includes(q.status))return;trackAIRequest(await api(`/rooms/${room.id}/ai/requests/${q.id}/cancel`,'POST',{}));}await refreshRooms();}catch(e){toast(e.message);}});
 $('ai-retry-button').addEventListener('click',async()=>{const activity=currentAIActivity(),room=currentRoom;if(!activity||!room)return;const q=activity.value;try{if(activity.kind==='agent')trackAgentJob(await api('/agent/jobs/'+encodeURIComponent(q.id)+'/retry','POST',{client_id:crypto.randomUUID()}));else trackAIRequest(await api(`/rooms/${room.id}/ai/requests/${q.id}/retry`,'POST',{client_id:crypto.randomUUID()}));}catch(e){toast(e.message);}});
 

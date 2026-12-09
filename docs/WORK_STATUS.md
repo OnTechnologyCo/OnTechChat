@@ -1,3 +1,17 @@
+# 완료 — 2026-12-09 AI 응답 대기 시간 확대(기존 서버 자동 업그레이드) 및 실시간 작업 상태 모니터링 UI (v1.15.66)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.66` / 트레이 `1.15.66` / Android `1.8.15` (`versionCode 195`).
+- **원인**: 기존에 운영 중인 서버의 `config.json`에 구 기본값(`agent.timeout_seconds: 300`(5분), `ai.request_timeout_seconds: 120`(2분), CLI 제공자 `timeout_seconds: 180`(3분))이 그대로 남아 있어 복합 에이전트·브라우저 작업 중 `"실패 AI 응답 시간이 초과되었습니다"` 오류가 발생했으며, UI에서도 현재 어떤 도구를 실행 중인지·얼마나 경과했는지 실시간으로 확인할 수 없었음.
+- **1) AI 응답·에이전트 작업 타임아웃 확대 및 기존 서버 자동 업그레이드** (`server/config.go`, `server/ai_config.go`, `server/agent_config.go`, `server/settings_storage.go`, `server/cli_bridge.go`):
+  - 에이전트 작업 기본 제한 시간 **`3600초(60분)`**(허용 상한 `7200초`), AI 일반 요청 및 CLI 제공자(`antigravity-cli`, `codex-cli`, `claude-cli`) 기본 타임아웃 **`600초(10분)`**(OpenAI `300초`, 허용 상한 `3600초`), AI 전용 브라우저 브리지 호출 타임아웃 `45초 → 90초`로 확대.
+  - 서버 시작 시 1회 자동 마이그레이션(`ai_timeouts_migrated`) 추가: 기존 `config.json`에 구 기본값(`300`/`1800`/`180`/`120`)이 남아 있으면 자동으로 새 기본값으로 업그레이드·저장하며, 관리자가 별도로 지정한 사용자 정의 값은 그대로 보존.
+- **2) 실시간 AI 동작 상태 모니터링 및 진행 로그 UI** (`server/agent_jobs.go`, `server/web/index.html`, `server/web/messenger.js`, `server/web/messenger.css`):
+  - 서버가 각 단계(`단계 N · AI 생각·작업 계획 중…`) 및 도구 실행 직전/직후마다 구체적 작업 내용(`formatAgentToolStartNote`, `browser.type` 입력 비밀번호·내용 비노출, `[HH:MM:SS]` 타임스탬프, 최대 60건)을 기록하고 `changed(roomID)` SSE로 즉시 전달.
+  - AI 채팅 상단 상태 바에 **펄스 동작 표시점**, **현재 단계 · 도구 호출 횟수**, **1초 단위 실시간 경과 타이머(`00:24 경과`)**, **현재 수행 중인 작업 한 줄**, 그리고 클릭해 전체 단계별 기록을 실시간 확인할 수 있는 **「진행 로그 (N)」** 패널 추가.
+- **검증 및 배포 파일** (실제 운영 PC에서 `v1.15.66` 자동 업데이트 또는 설치 후 기존 `config.json` 타임아웃 자동 상향 및 장시간 작업 모니터링 확인 필요):
+  - `node --check server/web/messenger.js`, `server` 단위 테스트(`TestMigrateConfigurationUpgradesLegacyAITimeouts`, `TestMigrateConfigurationPreservesCustomAITimeouts`, `TestFormatAgentToolStartNoteNeverLeaksTypedSecrets`, `TestAppendBoundedAgentLogTimestampsAndCap`, `TestAgentBrowserToolsPermissionsAndBridge` 포함 `0.305s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.66` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.66-x64.exe`: SHA256 `b2198fbb8209ae6d6b0285eb350b1d22a765d592bc3110580bf752c4b9ac7fce`.
+
 # 완료 — 2026-12-09 AI 프로필 이름 수정 및 전체 사용자·대화방·프롬프트 실시간 동기화 (v1.15.65)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.65` / 트레이 `1.15.65` / Android `1.8.15` (`versionCode 195`).

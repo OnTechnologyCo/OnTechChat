@@ -43,7 +43,7 @@ type AgentSettings struct {
 func defaultAgentConfig() AgentConfig {
 	return AgentConfig{
 		Enabled: true, Concurrency: 2, QueueLimit: 16, PerUserConcurrency: 1,
-		ProcessLimit: 8, MemoryMB: 512, TimeoutSeconds: 1800,
+		ProcessLimit: 8, MemoryMB: 512, TimeoutSeconds: 3600,
 		OutputMaxBytes: 1 << 20, ProjectQuotaBytes: 512 << 20,
 		NetworkPolicy: "blocked", WindowsIsolation: "appcontainer",
 	}
@@ -55,7 +55,7 @@ func validateAgentConfig(c AgentConfig) error {
 		c.PerUserConcurrency < 1 || c.PerUserConcurrency > 4 ||
 		c.ProcessLimit < 1 || c.ProcessLimit > 32 ||
 		c.MemoryMB < 64 || c.MemoryMB > 8192 ||
-		c.TimeoutSeconds < 5 || c.TimeoutSeconds > 3600 ||
+		c.TimeoutSeconds < 5 || c.TimeoutSeconds > 7200 ||
 		c.OutputMaxBytes < 4096 || c.OutputMaxBytes > 16<<20 ||
 		c.ProjectQuotaBytes < 1<<20 || c.ProjectQuotaBytes > 50<<30 {
 		return errors.New("invalid agent limits")

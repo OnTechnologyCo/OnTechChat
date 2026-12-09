@@ -220,7 +220,19 @@ body{letter-spacing:-.018em}
 .ai-room-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#eef2ff;color:#4338ca;font-size:9.5px;font-weight:750;vertical-align:1px}
 .ai-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 20px;background:linear-gradient(90deg,#eef2ff 0%,#f0f9ff 100%);border-bottom:1px solid #e0e7ff;font-size:11.5px;color:#3730a3}
 .ai-badge{display:inline-flex;align-items:center;justify-content:center;height:24px;padding:0 9px;border-radius:999px;background:linear-gradient(135deg,#4f46e5,#06b6d4);color:#fff;font-weight:800;font-size:10px}
-#ai-request-status{flex:1;min-width:120px;line-height:1.45;color:#4338ca;font-weight:500}
+#ai-request-status{flex:1;min-width:120px;line-height:1.45;color:#4338ca;font-weight:500;display:flex;flex-direction:column;gap:2px}
+.ai-status-main{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
+.ai-status-dot{width:8px;height:8px;border-radius:999px;background:#94a3b8;display:inline-block;flex-shrink:0}
+.ai-status-dot.active{background:#2563eb;animation:statusPulse 1.2s ease-in-out infinite}
+.ai-status-dot.completed{background:#16a34a}
+.ai-status-dot.failed{background:#dc2626}
+.ai-status-meta,.ai-status-elapsed{font-size:11px;color:#4f46e5;font-weight:600;font-variant-numeric:tabular-nums}
+.ai-status-latest{font-size:11px;color:#475569;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.ai-status-latest.error{color:#b91c1c;white-space:normal}
+.ai-activity-log{max-height:150px;overflow:auto;background:#f8fafc;border-bottom:1px solid #e0e7ff;padding:8px 20px;font-size:11.5px;color:#334155}
+.ai-activity-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px}
+.ai-activity-list li{line-height:1.45;word-break:break-word;color:#475569;font-variant-numeric:tabular-nums}
+.ai-activity-list li.current{color:#1d4ed8;font-weight:650}
 .ai-controls button{padding:6px 11px;font-size:11.5px;border-radius:999px}
 .ai-message-meta{font-size:10px;color:#6366f1;margin:-2px 0 5px 3px;font-weight:600}
 .message.ai-message .bubble{background:linear-gradient(180deg,#ffffff 0%,#f8faff 100%);border:1px solid #dbeafe;border-left:3px solid #6366f1}
@@ -363,6 +375,7 @@ body{letter-spacing:-.018em}
   .login-card{padding:24px}
   .login-foot{bottom:10px}
   .ai-controls{padding:8px 10px;gap:6px}
+  .ai-activity-log{padding:8px 12px;max-height:130px}
   .ai-badge{display:none}
   #ai-request-status{order:3;flex:1 1 100%;min-width:0}
   .ai-controls button{order:4}

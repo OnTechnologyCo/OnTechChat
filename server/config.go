@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-const version = "1.15.65"
+const version = "1.15.66"
 
 type AutoUpdateConfig struct {
 	Enabled              bool `json:"enabled"`
@@ -43,6 +43,7 @@ type Config struct {
 	SessionHours             int                 `json:"session_hours"`
 	AuthRetentionMinutes     int                 `json:"auth_retention_minutes"`
 	AuthRetentionMigrated180 bool                `json:"auth_retention_180_migrated,omitempty"`
+	AITimeoutsMigrated       bool                `json:"ai_timeouts_migrated,omitempty"`
 	MaxMessages              int                 `json:"max_messages"`
 	Mail                 MailConfig          `json:"mail"`
 	FCM                  FCMConfig           `json:"fcm"`

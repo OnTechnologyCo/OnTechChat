@@ -334,7 +334,7 @@ func callCLIBridgeBrowser(ctx context.Context, br bridgeBrowserRequest) (bridgeB
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-OnTech-Bridge-Secret", secret)
 	client := &http.Client{
-		Timeout: 45 * time.Second,
+		Timeout: 90 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return errors.New("redirect blocked")
 		},

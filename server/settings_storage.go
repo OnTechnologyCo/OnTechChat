@@ -168,11 +168,57 @@ func persistConfiguration(c Config, expected string) (string, error) {
 	return digest(string(b)), nil
 }
 
+func hasLegacyAITimeouts(c Config) bool {
+	if c.Agent.TimeoutSeconds == 300 || c.Agent.TimeoutSeconds == 1800 {
+		return true
+	}
+	if c.AI.RequestTimeoutSeconds == 120 {
+		return true
+	}
+	for _, p := range c.AI.Providers {
+		switch p.Type {
+		case "antigravity_cli", "codex_cli", "claude_cli":
+			if p.TimeoutSeconds == 180 || p.TimeoutSeconds == 120 {
+				return true
+			}
+		case "openai_compatible":
+			if p.TimeoutSeconds == 120 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func upgradeLegacyAITimeouts(c *Config) {
+	if c.Agent.TimeoutSeconds == 300 || c.Agent.TimeoutSeconds == 1800 {
+		c.Agent.TimeoutSeconds = 3600
+	}
+	if c.AI.RequestTimeoutSeconds == 120 {
+		c.AI.RequestTimeoutSeconds = 600
+	}
+	for i := range c.AI.Providers {
+		p := &c.AI.Providers[i]
+		switch p.Type {
+		case "antigravity_cli", "codex_cli", "claude_cli":
+			if p.TimeoutSeconds == 180 || p.TimeoutSeconds == 120 {
+				p.TimeoutSeconds = 600
+			}
+		case "openai_compatible":
+			if p.TimeoutSeconds == 120 {
+				p.TimeoutSeconds = 300
+			}
+		}
+	}
+	c.AITimeoutsMigrated = true
+}
+
 // 구 버전 파일/환경변수 참조 및 제거된 설정 키는 시작 시 한 번만 정리합니다.
 func migrateConfiguration(c Config, s *Store) (Config, error) {
 	legacy := c.Mail.LegacyINI != "" || c.Mail.UsernameEnv != "" || c.Mail.PasswordEnv != "" || c.FCM.CredentialsFile != "" || len(c.LegacyRemoteControl) > 0
 	retentionUpgrade := !c.AuthRetentionMigrated180 && (c.AuthRetentionMinutes == 15 || c.Mail.MaxAgeMinutes == 15)
-	if !legacy && !retentionUpgrade {
+	timeoutUpgrade := !c.AITimeoutsMigrated && hasLegacyAITimeouts(c)
+	if !legacy && !retentionUpgrade && !timeoutUpgrade {
 		return c, nil
 	}
 	if retentionUpgrade {
@@ -183,18 +229,21 @@ func migrateConfiguration(c Config, s *Store) (Config, error) {
 			c.Mail.MaxAgeMinutes = 180
 		}
 		c.AuthRetentionMigrated180 = true
-		if !legacy {
-			if c.configPath != "" {
-				raw, e := boundedFile(c.configPath, 256<<10)
-				if e != nil {
-					return c, e
-				}
-				if _, e := persistConfiguration(c, digest(string(raw))); e != nil {
-					return c, e
-				}
+	}
+	if timeoutUpgrade {
+		upgradeLegacyAITimeouts(&c)
+	}
+	if !legacy {
+		if c.configPath != "" {
+			raw, e := boundedFile(c.configPath, 256<<10)
+			if e != nil {
+				return c, e
 			}
-			return c, nil
+			if _, e := persistConfiguration(c, digest(string(raw))); e != nil {
+				return c, e
+			}
 		}
+		return c, nil
 	}
 	notices := []string{"기존 설정을 JSON으로 정리했습니다."}
 	if c.Mail.PasswordEncrypted == "" {

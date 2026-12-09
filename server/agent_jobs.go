@@ -201,7 +201,11 @@ func (m *agentJobManager) start(q AgentJob) bool {
 	if err != nil || !started {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(m.app.ctx, time.Duration(m.app.cfg.Agent.TimeoutSeconds)*time.Second)
+	timeout := m.app.cfg.Agent.TimeoutSeconds
+	if timeout <= 0 {
+		timeout = 3600
+	}
+	ctx, cancel := context.WithTimeout(m.app.ctx, time.Duration(timeout)*time.Second)
 	m.mu.Lock()
 	m.running++
 	m.runningUser[q.OwnerID]++
@@ -558,9 +562,9 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 			return
 		}
 		plannerResults, compactedCount := compactAgentToolResults(results, toolBudget)
-		planNote := "AI가 다음 작업을 계획하고 있습니다."
+		planNote := fmt.Sprintf("단계 %d · AI 생각·작업 계획 중…", turnNo)
 		if compactedCount > 0 {
-			planNote = fmt.Sprintf("문맥을 자동 압축하고 다음 작업을 이어서 진행하고 있습니다. (도구 %d회 실행)", len(results))
+			planNote = fmt.Sprintf("문맥 자동 압축 후 단계 %d 이어서 계획 중… (도구 %d회)", turnNo, len(results))
 		}
 		m.updateProgress(q.ID, agentPlanning, turnNo, len(results), planNote)
 		programs := []AgentProgramToolInfo{}
@@ -587,6 +591,7 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 		if (planErr != nil || (len(turn.ToolCalls) == 0 && strings.TrimSpace(turn.Final) == "")) &&
 			q.Mode == "auto" && turnNo == 1 && len(results) == 0 && m.app.aiExecutor != nil &&
 			ctx.Err() == nil && canFallbackToDirectChat(planErr) {
+			m.updateProgress(q.ID, agentRunning, turnNo, len(results), "AI가 직접 답변을 생성하고 있습니다…")
 			directMsgs := make([]AIWireMessage, 0, len(conversation)+3)
 			if strings.TrimSpace(m.app.cfg.AI.SystemPrompt) != "" {
 				directMsgs = append(directMsgs, AIWireMessage{Role: "system", Content: m.app.cfg.AI.SystemPrompt})
@@ -627,9 +632,8 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 			}
 			return
 		}
-		m.updateProgress(q.ID, agentRunning, turnNo, len(results), "허용된 도구를 실행하고 있습니다.")
 		stalled := false
-		for _, call := range turn.ToolCalls {
+		for idx, call := range turn.ToolCalls {
 			if err = m.checkPermission(q); err != nil {
 				m.finishError(q, err)
 				return
@@ -638,6 +642,11 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 				results = append(results, prior)
 				continue
 			}
+			stepNote := formatAgentToolStartNote(call)
+			if len(turn.ToolCalls) > 1 {
+				stepNote = fmt.Sprintf("(%d/%d) %s", idx+1, len(turn.ToolCalls), stepNote)
+			}
+			m.updateProgress(q.ID, agentRunning, turnNo, len(results), stepNote)
 			result := m.executeTool(ctx, q, project, call)
 			results = append(results, result)
 			if err = m.saveToolResult(q.ID, call, result); err != nil {
@@ -763,8 +772,86 @@ func (m *agentJobManager) checkPermission(q AgentJob) error {
 		return nil
 	})
 }
+func formatAgentToolStartNote(call AgentToolCall) string {
+	switch call.Name {
+	case "browser.status":
+		return "AI 전용 브라우저 상태 확인 중…"
+	case "browser.open":
+		if strings.TrimSpace(call.Target) != "" {
+			return "AI 전용 브라우저로 열기 중: " + compactSnippet(call.Target, 80)
+		}
+		return "AI 전용 브라우저로 페이지 여는 중…"
+	case "browser.read":
+		return "AI 전용 브라우저 페이지 읽는 중…"
+	case "browser.click":
+		if strings.TrimSpace(call.Target) != "" {
+			return "AI 전용 브라우저 클릭 중: " + compactSnippet(call.Target, 60)
+		}
+		return "AI 전용 브라우저 요소 클릭 중…"
+	case "browser.type":
+		// Never log typed content/passwords in activity logs.
+		if strings.TrimSpace(call.Target) != "" {
+			return "AI 전용 브라우저 입력란 작성 중: " + compactSnippet(call.Target, 60)
+		}
+		return "AI 전용 브라우저 입력란 작성 중…"
+	case "browser.scroll":
+		return "AI 전용 브라우저 스크롤 중…"
+	case "browser.screenshot":
+		return "AI 전용 브라우저 화면 캡처 중…"
+	case "web.fetch":
+		if strings.TrimSpace(call.Target) != "" {
+			return "웹 페이지 조회 중: " + compactSnippet(call.Target, 80)
+		}
+		return "웹 페이지 조회 중…"
+	case "chat.list_friends":
+		return "친구 목록 확인 중…"
+	case "chat.list_rooms":
+		return "대화방 목록 확인 중…"
+	case "chat.read_messages":
+		if strings.TrimSpace(call.Target) != "" {
+			return "대화 메시지 확인 중: " + compactSnippet(call.Target, 40)
+		}
+		return "대화 메시지 확인 중…"
+	case "chat.send_message":
+		if strings.TrimSpace(call.Target) != "" {
+			return "메시지 전송 중: " + compactSnippet(call.Target, 40)
+		}
+		return "메시지 전송 중…"
+	case "location.check_user":
+		if strings.TrimSpace(call.Target) != "" {
+			return "위치 공유 정보 확인 중: " + compactSnippet(call.Target, 40)
+		}
+		return "위치 공유 정보 확인 중…"
+	case "pc.system_info":
+		return "서버 PC 상태 확인 중…"
+	case "schedule.create", "schedule.list", "schedule.update", "schedule.delete":
+		return "예약 작업 처리 중 (" + call.Name + ")…"
+	case "workspace.list":
+		return "작업공간 파일 목록 확인 중…"
+	case "workspace.read":
+		return "파일 읽는 중: " + compactSnippet(call.Path, 60)
+	case "workspace.write":
+		return "파일 작성 중: " + compactSnippet(call.Path, 60)
+	case "build.run":
+		return "프로젝트 빌드 실행 중…"
+	case "program.run":
+		if strings.TrimSpace(call.Path) != "" {
+			return "프로그램 실행 중: " + compactSnippet(call.Path, 60)
+		}
+		return "프로그램 실행 중…"
+	case "host_program.action":
+		if strings.TrimSpace(call.ProgramID) != "" {
+			return "등록 프로그램 실행 중: " + compactSnippet(call.ProgramID, 40)
+		}
+		return "등록 프로그램 실행 중…"
+	default:
+		return "도구 실행 중: " + call.Name
+	}
+}
+
 func (m *agentJobManager) updateProgress(id, status string, turns, tools int, note string) {
-	_ = m.app.store.update(func(st *State) error {
+	var roomID string
+	err := m.app.store.update(func(st *State) error {
 		q, ok := st.AgentJobs[id]
 		if !ok || agentTerminal(q.Status) {
 			return errUnchanged
@@ -776,8 +863,12 @@ func (m *agentJobManager) updateProgress(id, status string, turns, tools int, no
 			q.Log = appendBoundedAgentLog(q.Log, note)
 		}
 		st.AgentJobs[id] = q
+		roomID = q.RoomID
 		return nil
 	})
+	if err == nil && roomID != "" {
+		m.app.changed(roomID)
+	}
 }
 
 func appendBoundedAgentLog(log []string, line string) []string {
@@ -785,13 +876,16 @@ func appendBoundedAgentLog(log []string, line string) []string {
 	if line == "" {
 		return log
 	}
+	if !strings.HasPrefix(line, "[") {
+		line = "[" + time.Now().Format("15:04:05") + "] " + line
+	}
 	runes := []rune(line)
 	if len(runes) > 400 {
 		line = string(runes[:400]) + "…"
 	}
 	log = append(log, line)
-	if len(log) > 40 {
-		log = append([]string(nil), log[len(log)-40:]...)
+	if len(log) > 60 {
+		log = append([]string(nil), log[len(log)-60:]...)
 	}
 	return log
 }
@@ -808,7 +902,8 @@ func (m *agentJobManager) savedToolResult(jobID, toolID string) (AgentToolResult
 	return result, ok
 }
 func (m *agentJobManager) saveToolResult(jobID string, call AgentToolCall, result AgentToolResult) error {
-	return m.app.store.update(func(st *State) error {
+	var roomID string
+	err := m.app.store.update(func(st *State) error {
 		q, ok := st.AgentJobs[jobID]
 		if !ok || agentTerminal(q.Status) {
 			return errUnchanged
@@ -827,6 +922,7 @@ func (m *agentJobManager) saveToolResult(jobID string, call AgentToolCall, resul
 		summary := call.Name + ": " + result.Summary
 		q.Log = appendBoundedAgentLog(q.Log, summary)
 		st.AgentJobs[jobID] = q
+		roomID = q.RoomID
 		appendAudit(st, AuditEvent{
 			ActorID: q.OwnerID, Action: "agent.tool." + call.Name,
 			ResourceType: "project", ResourceID: q.ProjectID,
@@ -839,6 +935,10 @@ func (m *agentJobManager) saveToolResult(jobID string, call AgentToolCall, resul
 		})
 		return nil
 	})
+	if err == nil && roomID != "" {
+		m.app.changed(roomID)
+	}
+	return err
 }
 
 func hasScheduleToolArgs(call AgentToolCall) bool {

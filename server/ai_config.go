@@ -84,16 +84,16 @@ type AIProviderSettings struct {
 
 func defaultAIConfig() AIConfig {
 	return AIConfig{
-		RequestTimeoutSeconds: 120,
+		RequestTimeoutSeconds: 600,
 		Concurrency:           2,
 		QueueLimit:            16,
 		PerUserPerMinute:      12,
 		ContextMaxBytes:       128 << 10,
 		Providers: []AIProviderConfig{
-			{ID: "antigravity-cli", Name: "Antigravity CLI", Type: "antigravity_cli", TimeoutSeconds: 180, Concurrency: 1, Executable: "agy"},
-			{ID: "codex-cli", Name: "Codex CLI", Type: "codex_cli", TimeoutSeconds: 180, Concurrency: 1, Executable: "codex"},
-			{ID: "claude-cli", Name: "Claude Code CLI", Type: "claude_cli", TimeoutSeconds: 180, Concurrency: 1, Executable: "claude"},
-			{ID: "openai", Name: "OpenAI API", Type: "openai_compatible", TimeoutSeconds: 120, Concurrency: 2, BaseURL: "https://api.openai.com/v1"},
+			{ID: "antigravity-cli", Name: "Antigravity CLI", Type: "antigravity_cli", TimeoutSeconds: 600, Concurrency: 1, Executable: "agy"},
+			{ID: "codex-cli", Name: "Codex CLI", Type: "codex_cli", TimeoutSeconds: 600, Concurrency: 1, Executable: "codex"},
+			{ID: "claude-cli", Name: "Claude Code CLI", Type: "claude_cli", TimeoutSeconds: 600, Concurrency: 1, Executable: "claude"},
+			{ID: "openai", Name: "OpenAI API", Type: "openai_compatible", TimeoutSeconds: 300, Concurrency: 2, BaseURL: "https://api.openai.com/v1"},
 		},
 	}
 }
@@ -195,7 +195,7 @@ func resolveAISelection(ai AIConfig, modelID, effort string) (AIProviderConfig, 
 	return AIProviderConfig{}, AIModelConfig{}, "", bad("선택한 모델에서 지원하지 않는 추론 설정입니다.")
 }
 func validateAIConfig(ai AIConfig) error {
-	if ai.RequestTimeoutSeconds < 5 || ai.RequestTimeoutSeconds > 1800 ||
+	if ai.RequestTimeoutSeconds < 5 || ai.RequestTimeoutSeconds > 3600 ||
 		ai.Concurrency < 1 || ai.Concurrency > 32 ||
 		ai.QueueLimit < 1 || ai.QueueLimit > 200 ||
 		ai.PerUserPerMinute < 1 || ai.PerUserPerMinute > 120 ||
@@ -207,7 +207,7 @@ func validateAIConfig(ai AIConfig) error {
 	for _, p := range ai.Providers {
 		p.ID = strings.TrimSpace(p.ID)
 		if !aiIDPattern.MatchString(p.ID) || p.Name == "" || len(p.Name) > 80 ||
-			p.TimeoutSeconds < 5 || p.TimeoutSeconds > 1800 || p.Concurrency < 1 || p.Concurrency > 16 {
+			p.TimeoutSeconds < 5 || p.TimeoutSeconds > 3600 || p.Concurrency < 1 || p.Concurrency > 16 {
 			return errors.New("invalid AI provider")
 		}
 		switch p.Type {
