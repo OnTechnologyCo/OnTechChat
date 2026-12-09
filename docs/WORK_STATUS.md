@@ -1,3 +1,15 @@
+# 완료 — 2026-12-09 AI 작업 도구 호출 한도 확대(40회/20단계) 및 한도 도달 시 정상 요약 마무리 (v1.15.63)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.63` / 트레이 `1.15.63` / Android `1.8.15` (`versionCode 195`).
+- **원인**: `server/agent_jobs.go`의 작업당 최대 `6단계` / `12회` 도구 호출 제한(`AGENT_TOOL_LIMIT`)이 브라우저 조작이나 복합 에이전트 작업 시 쉽게 초과되었고, 초과 즉시 오류로 실패해 이미 수행한 결과를 모두 버리고 있었음.
+- **변경 내용** (`server/agent_jobs.go`, `server/agent_planner.go`, `server/agent_browser_test.go`):
+  - 작업당 한도를 **`maxAgentTurns = 20`**, **`maxAgentToolCalls = 40`**, 턴당 도구 요청 `maxItems = 8`로 확대.
+  - `AgentPlannerInput`에 `max_turns`, `remaining_tools`를 전달해 모델이 잔여 한도를 인지하고 스스로 마무리할 수 있도록 개선.
+  - 한도에 도달하더라도 즉시 실패(`AGENT_TOOL_LIMIT`)하지 않고, 남은 예산 내 도구를 실행한 뒤 최종 요약 턴(`remaining_tools=0`) 또는 자동 결과 요약(`synthesizeAgentWrapUpSummary`)으로 지금까지 수행한 작업을 정상 전달.
+- **검증 및 배포 파일**:
+  - `server` 단위 테스트 15건 통과(`TestAgentMultiStepAndGracefulToolLimitWrapUp` 16회 멀티스텝 완료 + 40회 한도 정상 마무리 포함 `1.804s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.63` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.63-x64.exe`: SHA256 `33ea82dc70f3d1e3f9a19eca8d23653bdc94900d7a38c18151785616d2972892`.
+
 # 완료 — 2026-12-08 AI 전용 브라우저(영속 로그인 프로필·CDP 자동화) 및 온테크 AI 캐릭터 아바타 깜빡임 제거 (v1.15.62)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.62` / 트레이 `1.15.62` / Android `1.8.15` (`versionCode 195`).

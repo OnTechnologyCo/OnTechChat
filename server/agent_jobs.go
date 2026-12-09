@@ -21,6 +21,9 @@ const (
 	agentFailed      = "failed"
 	agentCancelled   = "cancelled"
 	agentInterrupted = "interrupted"
+
+	maxAgentTurns     = 20
+	maxAgentToolCalls = 40
 )
 
 type AgentJob struct {
@@ -434,10 +437,15 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 		files = nil
 	}
 	results := []AgentToolResult{}
-	for turnNo := 1; turnNo <= 6; turnNo++ {
+	var lastTurn AgentPlannerTurn
+	for turnNo := 1; turnNo <= maxAgentTurns; turnNo++ {
 		if err = m.checkPermission(q); err != nil {
 			m.finishError(q, err)
 			return
+		}
+		remainingTools := maxAgentToolCalls - len(results)
+		if remainingTools < 0 {
+			remainingTools = 0
 		}
 		m.updateProgress(q.ID, agentPlanning, turnNo, len(results), "AI가 다음 작업을 계획하고 있습니다.")
 		programs := []AgentProgramToolInfo{}
@@ -459,7 +467,7 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 		turn, planErr := m.app.agentPlanner.Next(ctx, provider, model, q.Effort, AgentPlannerInput{
 			Request: q.RequestText, ProjectName: project.Name, Policy: policy,
 			Conversation: conversation, AIPersona: persona, Files: files, Programs: programs,
-			Results: results, Turn: turnNo, WorkDir: root,
+			Results: results, Turn: turnNo, MaxTurns: maxAgentTurns, RemainingTools: remainingTools, WorkDir: root,
 		})
 		if (planErr != nil || (len(turn.ToolCalls) == 0 && strings.TrimSpace(turn.Final) == "")) &&
 			q.Mode == "auto" && turnNo == 1 && len(results) == 0 && m.app.aiExecutor != nil &&
@@ -488,6 +496,7 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 			m.finishError(q, planErr)
 			return
 		}
+		lastTurn = turn
 		if len(turn.ToolCalls) == 0 {
 			final := strings.TrimSpace(turn.Final)
 			if final == "" {
@@ -500,12 +509,17 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 			}
 			return
 		}
-		if len(results)+len(turn.ToolCalls) > 12 {
-			m.finishError(q, AIExecutionError{Code: "AGENT_TOOL_LIMIT", Public: "작업 도구 호출 한도를 초과했습니다."})
-			return
+		if remainingTools <= 0 {
+			break
+		}
+		callsToRun := turn.ToolCalls
+		hitToolCap := false
+		if len(callsToRun) > remainingTools {
+			callsToRun = callsToRun[:remainingTools]
+			hitToolCap = true
 		}
 		m.updateProgress(q.ID, agentRunning, turnNo, len(results), "허용된 도구를 실행하고 있습니다.")
-		for _, call := range turn.ToolCalls {
+		for _, call := range callsToRun {
 			if err = m.checkPermission(q); err != nil {
 				m.finishError(q, err)
 				return
@@ -526,8 +540,74 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 			}
 		}
 		files, _ = listWorkspace(root)
+		if hitToolCap || len(results) >= maxAgentToolCalls {
+			// Give the model one graceful summary turn with remaining_tools=0 instead of discarding completed work.
+			if turnNo < maxAgentTurns {
+				continue
+			}
+			break
+		}
+	}
+	// Graceful wrap-up if tool or turn budget was reached after executing tools.
+	final := strings.TrimSpace(lastTurn.Final)
+	if final == "" && ctx.Err() == nil && len(results) > 0 {
+		m.updateProgress(q.ID, agentPlanning, maxAgentTurns, len(results), "지금까지 수행한 작업 결과를 정리하고 있습니다.")
+		var persona *AgentPersonaContext
+		_ = m.app.store.view(func(st *State) error {
+			curJob := q
+			if saved, ok := st.AgentJobs[q.ID]; ok {
+				curJob = saved
+			}
+			persona = buildAgentPersonaSnapshotForJob(st, curJob)
+			return nil
+		})
+		if summaryTurn, sErr := m.app.agentPlanner.Next(ctx, provider, model, q.Effort, AgentPlannerInput{
+			Request:        q.RequestText + "\n\n(안내: 도구 호출 한도에 도달했습니다. 추가 도구 호출 없이 지금까지의 tool_results만 바탕으로 사용자에게 현재까지 완료된 결과와 다음 안내를 친절히 정리해 주세요.)",
+			ProjectName:    project.Name,
+			Policy:         policy,
+			Conversation:   conversation,
+			AIPersona:      persona,
+			Files:          files,
+			Results:        results,
+			Turn:           maxAgentTurns,
+			MaxTurns:       maxAgentTurns,
+			RemainingTools: 0,
+			WorkDir:        root,
+		}); sErr == nil && strings.TrimSpace(summaryTurn.Final) != "" {
+			final = strings.TrimSpace(summaryTurn.Final)
+			lastTurn = summaryTurn
+		}
+	}
+	if final == "" && len(results) > 0 {
+		final = synthesizeAgentWrapUpSummary(results)
+	}
+	if final != "" {
+		fallbackAvatar := detectFallbackAIAvatarAction(q.RequestText, media)
+		if err = m.finishSuccessWithPersona(q, final, lastTurn, fallbackAvatar, media); err != nil {
+			m.finishError(q, AIExecutionError{Code: "AGENT_STORAGE_FAILED", Public: "작업 결과를 저장하지 못했습니다."})
+		}
+		return
 	}
 	m.finishError(q, AIExecutionError{Code: "AGENT_TURN_LIMIT", Public: "AI 작업 단계 한도를 초과했습니다."})
+}
+
+func synthesizeAgentWrapUpSummary(results []AgentToolResult) string {
+	var b strings.Builder
+	b.WriteString("요청하신 작업 중 도구 호출 한도에 도달해 지금까지 수행한 결과를 먼저 정리해 드립니다.\n")
+	start := 0
+	if len(results) > 8 {
+		start = len(results) - 8
+		b.WriteString(fmt.Sprintf("(총 %d회 도구 실행 중 최근 8건 표시)\n", len(results)))
+	}
+	for _, r := range results[start:] {
+		status := "완료"
+		if !r.OK {
+			status = "실패"
+		}
+		b.WriteString(fmt.Sprintf("- %s (%s): %s\n", r.Name, status, r.Summary))
+	}
+	b.WriteString("이어서 진행이 필요하시면 다음 단계를 말씀해 주세요!")
+	return strings.TrimSpace(b.String())
 }
 
 func canFallbackToDirectChat(err error) bool {
