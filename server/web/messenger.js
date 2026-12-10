@@ -61,36 +61,55 @@ function currentAIPresence(){
 const avatarBlobCache=new Map(),avatarBlobPending=new Map();
 let lastRenderedAIAvatarRev='',lastRenderedAIName='';
 function clearAvatarCache(){
- for(const u of avatarBlobCache.values())try{URL.revokeObjectURL(u);}catch{}
+ for(const entry of avatarBlobCache.values())try{URL.revokeObjectURL(entry.url||entry);}catch{}
  avatarBlobCache.clear();avatarBlobPending.clear();lastRenderedAIAvatarRev='';lastRenderedAIName='';
+}
+function makeAvatarMediaEl(url,mime,alt=''){
+ if(typeof mime==='string'&&mime.toLowerCase().startsWith('video/')){
+  const v=el('video','avatar-video');
+  v.src=url;v.autoplay=true;v.loop=true;v.muted=true;v.playsInline=true;
+  v.setAttribute('autoplay','');v.setAttribute('loop','');v.setAttribute('muted','');v.setAttribute('playsinline','');
+  v.setAttribute('disablepictureinpicture','');v.preload='auto';
+  if(alt)v.setAttribute('aria-label',alt);
+  v.addEventListener('loadeddata',()=>{v.play().catch(()=>{});},{once:true});
+  v.play().catch(()=>{});
+  return v;
+ }
+ const img=el('img');img.src=url;img.alt=alt;
+ return img;
 }
 function loadAvatarInto(node,src){
  const cached=avatarBlobCache.get(src);
- if(cached){
-  const img=el('img');img.src=cached;img.alt='';
-  node.replaceChildren(img);
+ if(cached&&cached.url){
+  node.replaceChildren(makeAvatarMediaEl(cached.url,cached.mime));
   return;
  }
  let p=avatarBlobPending.get(src);
  if(!p){
-  p=fetch(src,{credentials:'same-origin',cache:'force-cache'}).then(r=>r.ok?r.blob():null).then(b=>{
+  p=fetch(src,{credentials:'same-origin',cache:'force-cache'}).then(async r=>{
+   if(!r.ok)return null;
+   const ct=(r.headers.get('Content-Type')||'').split(';')[0].trim().toLowerCase();
+   const b=await r.blob();
+   if(!b||!b.size)return null;
+   return {blob:b,mime:ct||(b.type||'image/jpeg').toLowerCase()};
+  }).then(res=>{
    avatarBlobPending.delete(src);
-   if(!b||!b.size)return '';
-   const u=URL.createObjectURL(b);
+   if(!res)return null;
+   const u=URL.createObjectURL(res.blob);
+   const entry={url:u,mime:res.mime};
    // Evict older revisions of the same avatar path to avoid leaking memory
    const base=src.split('?')[0]+'?';
    for(const [k,old] of avatarBlobCache.entries()){
-    if(k!==src&&k.startsWith(base)){try{URL.revokeObjectURL(old);}catch{}avatarBlobCache.delete(k);}
+    if(k!==src&&k.startsWith(base)){try{URL.revokeObjectURL(old.url||old);}catch{}avatarBlobCache.delete(k);}
    }
-   avatarBlobCache.set(src,u);
-   return u;
-  }).catch(()=>{avatarBlobPending.delete(src);return '';});
+   avatarBlobCache.set(src,entry);
+   return entry;
+  }).catch(()=>{avatarBlobPending.delete(src);return null;});
   avatarBlobPending.set(src,p);
  }
- p.then(u=>{
-  if(!u||!node.isConnected)return;
-  const img=el('img');img.src=u;img.alt='';
-  node.replaceChildren(img);
+ p.then(entry=>{
+  if(!entry||!entry.url||!node.isConnected)return;
+  node.replaceChildren(makeAvatarMediaEl(entry.url,entry.mime));
  });
 }
 function avatarNode(user,size='',kind='',presence=''){
@@ -322,15 +341,15 @@ async function editProfile(){const me=await api('/profile');if(!currentUser)retu
  const presencePicker=el('div','presence-picker');let presenceMode=me.presence_status||'auto';
  const presenceChoices=[['auto','자동 (온라인)','online'],['away','자리비움','away'],['busy','바쁨','busy'],['offline','오프라인 표시','offline']];
  const previewPresence=()=>presenceMode==='auto'?'online':presenceMode;
- const colors=el('div','color-picker');let color=me.avatar_color||'blue',photo,photoURL='';
- const repaint=()=>{const p=previewPresence();previewBox.replaceChildren(avatarNode({...me,avatar_color:color,display_name:name.value||me.username,avatar_revision:photo===undefined?me.avatar_revision:''},'large','',p),presenceBadge(p));if(photoURL){const image=el('img');image.src=photoURL;image.alt='선택한 프로필 사진';const holder=el('span','avatar large');holder.append(image);const wrap=el('span','avatar-wrap large');const dot=el('span','status-dot '+p);wrap.append(holder,dot);previewBox.replaceChildren(wrap,presenceBadge(p));}colors.querySelectorAll('button').forEach(b=>{b.classList.toggle('selected',b.dataset.color===color);b.setAttribute('aria-pressed',String(b.dataset.color===color));});presencePicker.querySelectorAll('button').forEach(b=>{const active=b.dataset.presence===presenceMode;b.classList.toggle('selected',active);b.setAttribute('aria-pressed',String(active));});};
+ const colors=el('div','color-picker');let color=me.avatar_color||'blue',photoSel=null;
+ const repaint=()=>{const p=previewPresence();const rev=photoSel===null?me.avatar_revision:'';previewBox.replaceChildren(avatarNode({...me,avatar_color:color,display_name:name.value||me.username,avatar_revision:rev},'large','',p),presenceBadge(p));if(photoSel&&photoSel.previewURL){const holder=el('span','avatar large');holder.append(makeAvatarMediaEl(photoSel.previewURL,photoSel.mime,'선택한 프로필 미디어'));const wrap=el('span','avatar-wrap large');const dot=el('span','status-dot '+p);wrap.append(holder,dot);previewBox.replaceChildren(wrap,presenceBadge(p));}colors.querySelectorAll('button').forEach(b=>{b.classList.toggle('selected',b.dataset.color===color);b.setAttribute('aria-pressed',String(b.dataset.color===color));});presencePicker.querySelectorAll('button').forEach(b=>{const active=b.dataset.presence===presenceMode;b.classList.toggle('selected',active);b.setAttribute('aria-pressed',String(active));});};
  for(const [val,label,dotKind] of presenceChoices){const b=el('button','presence-option');b.type='button';b.dataset.presence=val;b.append(el('i','presence-badge-dot '+dotKind),document.createTextNode(label));b.addEventListener('click',()=>{presenceMode=val;repaint();});presencePicker.append(b);}
  for(const c of ['blue','mint','rose','violet','gold','slate']){const b=action('',()=>{color=c;repaint();},c);b.dataset.color=c;b.setAttribute('aria-label',({blue:'파랑',mint:'민트',rose:'분홍',violet:'보라',gold:'골드',slate:'회색'})[c]);colors.append(b);}name.addEventListener('input',repaint);
- const input=el('input');input.type='file';input.accept='image/jpeg,image/png,image/webp';input.hidden=true;let photoBusy=false;
- input.addEventListener('change',async()=>{const f=input.files[0];if(!f)return;if(f.size>10*1024*1024){toast('10MB 이하의 사진을 선택하세요.');return;}photoBusy=true;save.disabled=true;try{photo=await cropAvatar(f);const b=Uint8Array.from(atob(photo),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([b],{type:'image/jpeg'}));temporaryURLs.push(url);photoURL=url;repaint();}catch{toast('사진을 읽지 못했습니다. 다른 JPEG/PNG 사진을 선택하세요.');}finally{photoBusy=false;save.disabled=false;}});
- const photoButtons=el('div','photo-controls');photoButtons.append(action('사진 선택',()=>input.click()),action('사진 삭제',()=>{photo='';photoURL='';repaint();},'text-button'));
- form.append(nameLabel,statusLabel,el('p','selection-note','접속 상태 표시'),presencePicker,el('p','selection-note','프로필 배경 색상'),colors,photoButtons,input);addFormError(form);const save=el('button','primary wide','프로필 저장');save.type='submit';form.append(save);repaint();
- form.addEventListener('submit',async e=>{e.preventDefault();if(photoBusy)return;save.disabled=true;const data={display_name:name.value.trim(),status_message:status.value.trim(),presence_status:presenceMode,avatar_color:color};if(photo!==undefined)data.avatar_image=photo;try{await api('/profile','PATCH',data);$('dialog').close();await Promise.all([refreshFriends(),refreshRooms()]);toast('프로필을 저장했습니다.');}catch(err){formError(form,err.message);}finally{save.disabled=false;}});body.append(form);}
+ const input=el('input');input.type='file';input.accept='image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm';input.hidden=true;let photoBusy=false;
+ input.addEventListener('change',async()=>{const f=input.files[0];input.value='';if(!f)return;photoBusy=true;save.disabled=true;try{photoSel=await prepareAvatarMediaSelection(f);repaint();}catch(err){toast(err?.message||'파일을 읽지 못했습니다. 이미지, 움직이는 GIF(5MB 이하) 또는 짧은 영상 MP4/WebM(15초·8MB 이하)을 선택하세요.');}finally{photoBusy=false;save.disabled=false;}});
+ const photoButtons=el('div','photo-controls');photoButtons.append(action('사진 · GIF · 영상 선택',()=>input.click()),action('사진 삭제',()=>{photoSel={mode:'clear',previewURL:'',mime:''};repaint();},'text-button'));
+ form.append(nameLabel,statusLabel,el('p','selection-note','접속 상태 표시'),presencePicker,el('p','selection-note','프로필 배경 색상'),colors,photoButtons,el('p','dialog-note','이미지(JPEG/PNG/WebP), 움직이는 GIF(5MB 이하), 짧은 영상 MP4/WebM(15초·8MB 이하)을 사용할 수 있습니다.'),input);addFormError(form);const save=el('button','primary wide','프로필 저장');save.type='submit';form.append(save);repaint();
+ form.addEventListener('submit',async e=>{e.preventDefault();if(photoBusy)return;save.disabled=true;const data={display_name:name.value.trim(),status_message:status.value.trim(),presence_status:presenceMode,avatar_color:color};if(photoSel?.mode==='static')data.avatar_image=photoSel.base64;else if(photoSel?.mode==='clear')data.avatar_image='';try{await api('/profile','PATCH',data);if(photoSel?.mode==='media'){const fd=new FormData();fd.append('file',photoSel.file);await api('/profile/avatar','POST',fd);}$('dialog').close();await Promise.all([refreshFriends(),refreshRooms()]);toast('프로필을 저장했습니다.');}catch(err){formError(form,err.message);}finally{save.disabled=false;}});body.append(form);}
 function showAIProfile(){
  if(!currentUser)return;
  const aiName=currentAIName();
@@ -396,30 +415,30 @@ async function editAIProfile(){
  const body=dialog(aiName+' 프로필 편집'),form=el('form','profile-form');form.noValidate=true;
  const mood=currentAIMood();
  const previewBox=el('div','profile-cover');body.append(previewBox);
- let photo,photoURL='';
+ let photoSel=null;
  const [nameLabel,nameInput]=field('AI 이름 (모든 사용자에게 동일하게 표시)','text',aiName);nameInput.maxLength=40;nameInput.required=true;nameInput.placeholder='예: 온테크 AI, 자비스, 루미';
  const repaint=()=>{
-  const rev=photo===undefined?currentAIAvatarRevision():'';
+  const rev=photoSel===null?currentAIAvatarRevision():'';
   const curName=nameInput.value.trim()||aiName;
   previewBox.replaceChildren(avatarNode({display_name:curName,avatar_revision:rev},'large','ai',mood.presence),el('h2','',curName),presenceBadge(mood.presence,mood.label));
-  if(photoURL){const image=el('img');image.src=photoURL;image.alt='선택한 AI 프로필 아이콘';const holder=el('span','avatar large ai');holder.append(image);const wrap=el('span','avatar-wrap large');wrap.append(holder,el('span','status-dot '+mood.presence));previewBox.replaceChildren(wrap,el('h2','',curName),presenceBadge(mood.presence,mood.label));}
+  if(photoSel&&photoSel.previewURL){const holder=el('span','avatar large ai');holder.append(makeAvatarMediaEl(photoSel.previewURL,photoSel.mime,'선택한 AI 프로필 미디어'));const wrap=el('span','avatar-wrap large');wrap.append(holder,el('span','status-dot '+mood.presence));previewBox.replaceChildren(wrap,el('h2','',curName),presenceBadge(mood.presence,mood.label));}
  };
  nameInput.addEventListener('input',repaint);
  const statusLabel=el('label','','AI 상태메시지 직접 지정 (비워두면 AI 감정 상태 자동 표시)'),statusInput=el('textarea');statusInput.rows=2;statusInput.maxLength=120;statusInput.placeholder='비워두면 AI가 스스로 감정·상태를 표현합니다';statusInput.value=currentUser?.ai_status_message||p.status_message||'';statusLabel.append(statusInput);
- const input=el('input');input.type='file';input.accept='image/jpeg,image/png,image/webp';input.hidden=true;let photoBusy=false;
- input.addEventListener('change',async()=>{const f=input.files[0];if(!f)return;if(f.size>10*1024*1024){toast('10MB 이하의 이미지를 선택하세요.');return;}photoBusy=true;save.disabled=true;try{photo=await cropAvatar(f);const b=Uint8Array.from(atob(photo),c=>c.charCodeAt(0));const url=URL.createObjectURL(new Blob([b],{type:'image/jpeg'}));temporaryURLs.push(url);photoURL=url;repaint();}catch{toast('이미지를 읽지 못했습니다. JPEG/PNG/WebP 이미지를 선택하세요.');}finally{photoBusy=false;save.disabled=false;}});
+ const input=el('input');input.type='file';input.accept='image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm';input.hidden=true;let photoBusy=false;
+ input.addEventListener('change',async()=>{const f=input.files[0];input.value='';if(!f)return;photoBusy=true;save.disabled=true;try{photoSel=await prepareAvatarMediaSelection(f);repaint();}catch(err){toast(err?.message||'파일을 읽지 못했습니다. 이미지, 움직이는 GIF(5MB 이하) 또는 짧은 영상 MP4/WebM(15초·8MB 이하)을 선택하세요.');}finally{photoBusy=false;save.disabled=false;}});
  const photoButtons=el('div','photo-controls');
- photoButtons.append(action('이미지 선택',()=>input.click()),action('기본 아이콘으로 복원',()=>{photo='';photoURL='';repaint();},'text-button'));
+ photoButtons.append(action('사진 · GIF · 영상 선택',()=>input.click()),action('기본 아이콘으로 복원',()=>{photoSel={mode:'clear',previewURL:'',mime:''};repaint();},'text-button'));
  let autoToggle=null;
  if(currentUser.role==='superadmin'){
   const l=el('label','ai-auto-check');autoToggle=el('input');autoToggle.type='checkbox';autoToggle.checked=p.autonomous_avatar_allowed!==false;
   l.append(autoToggle,el('span','','AI가 감정·정체성에 따라 스스로 프로필 이미지 변경 허용'));
   form.append(l);
  }
- form.append(nameLabel,statusLabel,el('p','selection-note','직접 아이콘 변경'),photoButtons,input);
+ form.append(nameLabel,statusLabel,el('p','selection-note','직접 아이콘 변경 (이미지 · 움직이는 GIF · 짧은 영상)'),photoButtons,el('p','dialog-note','이미지(JPEG/PNG/WebP), 움직이는 GIF(5MB 이하), 짧은 영상 MP4/WebM(15초·8MB 이하)을 사용할 수 있습니다.'),input);
  addFormError(form);
  const save=el('button','primary wide','AI 프로필 저장');save.type='submit';form.append(save);repaint();
- form.addEventListener('submit',async e=>{e.preventDefault();if(photoBusy)return;const trimmedName=nameInput.value.trim();if(!trimmedName){formError(form,'AI 이름을 입력하세요.');return;}save.disabled=true;const data={name:trimmedName,status_message:statusInput.value.trim()};if(photo!==undefined)data.avatar_image=photo;if(autoToggle)data.autonomous_avatar_allowed=autoToggle.checked;try{const res=await api('/ai/profile','PATCH',data);currentUser.ai_avatar_revision=res.avatar_revision||'';currentUser.ai_status_message=res.status_message||'';$('dialog').close();await Promise.all([refreshAIFriends(),refreshRooms()]);if(currentRoom?.kind==='ai'){updateChatHeader();renderTimeline();}toast('AI 프로필을 저장했습니다.');}catch(err){formError(form,err.message);}finally{save.disabled=false;}});
+ form.addEventListener('submit',async e=>{e.preventDefault();if(photoBusy)return;const trimmedName=nameInput.value.trim();if(!trimmedName){formError(form,'AI 이름을 입력하세요.');return;}save.disabled=true;const data={name:trimmedName,status_message:statusInput.value.trim()};if(photoSel?.mode==='static')data.avatar_image=photoSel.base64;else if(photoSel?.mode==='clear')data.avatar_image='';if(autoToggle)data.autonomous_avatar_allowed=autoToggle.checked;try{let res=await api('/ai/profile','PATCH',data);if(photoSel?.mode==='media'){const fd=new FormData();fd.append('file',photoSel.file);res=await api('/ai/profile/avatar','POST',fd);}currentUser.ai_avatar_revision=res.avatar_revision||'';currentUser.ai_status_message=res.status_message||'';$('dialog').close();await Promise.all([refreshAIFriends(),refreshRooms()]);if(currentRoom?.kind==='ai'){updateChatHeader();renderTimeline();}toast('AI 프로필을 저장했습니다.');}catch(err){formError(form,err.message);}finally{save.disabled=false;}});
  body.append(form);
  const aiSelfBox=el('div','ai-self-avatar-box');
  const [themeLabel,themeInput]=field('AI에게 새 아이콘 맡기기 (선택)','text','');themeInput.required=false;themeInput.maxLength=80;themeInput.placeholder='예: 귀여운 파란 로봇 (비워두면 AI가 스스로 정체성에 맞게 선택)';
@@ -445,6 +464,44 @@ async function editAIProfile(){
  },'secondary wide');
  aiSelfBox.append(themeLabel,selfBtn,el('p','dialog-note','평소 대화 중에도 AI가 감정이나 정체성 변화를 느끼면 스스로 새 프로필 이미지를 생성해 바꿀 수 있습니다.'));
  body.append(aiSelfBox);
+}
+async function inspectShortAvatarVideo(file){
+ const url=URL.createObjectURL(file);
+ try{
+  const meta=await new Promise((resolve,reject)=>{
+   const v=document.createElement('video');
+   v.preload='metadata';v.muted=true;v.playsInline=true;
+   const done=fn=>{v.onloadedmetadata=null;v.onerror=null;v.src='';fn();};
+   v.onloadedmetadata=()=>done(()=>resolve({duration:v.duration,width:v.videoWidth,height:v.videoHeight}));
+   v.onerror=()=>done(()=>reject(new Error('영상을 재생할 수 없습니다. MP4(H.264) 또는 WebM 영상을 선택하세요.')));
+   v.src=url;
+  });
+  if(!meta.width||!meta.height)throw new Error('유효한 영상 트랙이 없는 파일입니다.');
+  if(Number.isFinite(meta.duration)&&meta.duration>15.5)throw new Error('프로필 영상은 15초 이하의 짧은 영상을 선택해 주세요.');
+ }finally{URL.revokeObjectURL(url);}
+}
+async function prepareAvatarMediaSelection(file){
+ const name=(file.name||'').toLowerCase();
+ const type=(file.type||'').toLowerCase();
+ const isGIF=type==='image/gif'||name.endsWith('.gif');
+ const isMP4=type==='video/mp4'||name.endsWith('.mp4')||name.endsWith('.m4v');
+ const isWebM=type==='video/webm'||name.endsWith('.webm');
+ if(isGIF){
+  if(file.size>5*1024*1024)throw new Error('움직이는 GIF 프로필은 5MB 이하를 선택하세요.');
+  const url=URL.createObjectURL(file);temporaryURLs.push(url);
+  return {mode:'media',file,mime:'image/gif',previewURL:url};
+ }
+ if(isMP4||isWebM){
+  if(file.size>8*1024*1024)throw new Error('프로필 영상은 8MB 이하의 짧은 MP4/WebM을 선택하세요.');
+  await inspectShortAvatarVideo(file);
+  const url=URL.createObjectURL(file);temporaryURLs.push(url);
+  return {mode:'media',file,mime:isWebM?'video/webm':'video/mp4',previewURL:url};
+ }
+ if(file.size>10*1024*1024)throw new Error('이미지는 10MB 이하를 선택하세요.');
+ const base64=await cropAvatar(file);
+ const b=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+ const url=URL.createObjectURL(new Blob([b],{type:'image/jpeg'}));temporaryURLs.push(url);
+ return {mode:'static',base64,mime:'image/jpeg',previewURL:url};
 }
 async function cropAvatar(file){const image=await createImageBitmap(file);try{const c=document.createElement('canvas');c.width=c.height=160;const ctx=c.getContext('2d');ctx.fillStyle='#ffffff';ctx.fillRect(0,0,160,160);const s=Math.min(image.width,image.height);ctx.drawImage(image,(image.width-s)/2,(image.height-s)/2,s,s,0,0,160,160);const data=c.toDataURL('image/jpeg',.8).split(',')[1];if(data.length>60000)throw new Error('Image too large');return data;}finally{image.close();}}
 function showRoomActions(room){

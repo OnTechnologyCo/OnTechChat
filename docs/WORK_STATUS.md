@@ -1,3 +1,15 @@
+# 완료 — 2026-12-10 사용자 프로필 · AI 프로필 움직이는 GIF 및 짧은 영상(MP4/WebM) 지원 (v1.15.70)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.70` / 트레이 `1.15.70` / Android `1.8.15` (`versionCode 195`).
+- **변경 내용** (`server/avatar_media.go`, `server/store.go`, `server/messenger.go`, `server/ai_friends.go`, `server/ai_persona.go`, `server/app.go`, `server/avatar_media_test.go`, `server/web/messenger.js`, `server/web/messenger.css`):
+  - **전용 아바타 미디어 저장소 (`DataDir/avatars/`) 및 업로드 API**: `state.json` 비대화를 방지하기 위해 움직이는 GIF(최대 `5MB`, `1280px`, `600프레임`)와 짧은 영상 MP4/WebM(최대 `8MB`, 매직 바이트 `ftyp`/`EBML webm` 검증)을 별도 디스크 파일(`AvatarMediaID`/`AvatarMIME`)로 저장하고 교체·삭제 시 이전 파일을 자동 정리.
+  - `POST /api/profile/avatar`(내 프로필), `POST /api/ai/profile/avatar`(단일 공유 AI 프로필) 멀티파트 업로드 추가. `GET /api/users/{id}/avatar` 및 `GET /api/ai/avatar`가 `http.ServeContent`로 `image/gif`, `video/mp4`, `video/webm`(HTTP Range 지원) 및 기존 정적 JPEG를 모두 서빙.
+  - **웹·앱 UI 무깜빡임 재생 및 실시간 미리보기**: `avatarBlobCache`를 `{ url, mime }` 캐시로 확장하고 `makeAvatarMediaEl()`이 영상일 때 `<video autoplay loop muted playsinline>`을 `object-fit: cover`로 모든 아바타 크기(친구 목록·채팅 목록·채팅 헤더·메시지·프로필 팝업)에 부드럽게 재생.
+  - 내 프로필 편집·AI 프로필 편집에서 `사진 · GIF · 영상 선택` 시 15초 이하 짧은 영상 길이 검증과 저장 전 실시간 움직이는 미리보기 지원.
+- **검증 및 배포 파일** (실제 운영 서버 PC·Android 앱에서 `v1.15.70` 업데이트 후 GIF/MP4 프로필 업로드 및 자동 반복 재생 확인 필요):
+  - `node --check server/web/messenger.js`, `server` 단위 테스트(`TestUserAndAIAnimatedGIFAndVideoAvatars` 멀티프레임 GIF 보존·MP4 Range 206·이전 파일 정리·AI 공유 WebM·위장 파일 400 거부 및 `TestProfilePresenceAndAIProfileAvatar` 포함 `1.688s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.70` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.70-x64.exe`: SHA256 `ac73c9081901347e85c0554361cf64f1e278c534c6aa490824cbe69a74be95bd`.
+
 # 완료 — 2026-12-10 서버 재실행·자동 업데이트·RDP/로그온 시 트레이 3중 자동 기동 복구 및 브리지 진단 강화 (v1.15.69)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.69` / 트레이 `1.15.69` / Android `1.8.15` (`versionCode 195`).

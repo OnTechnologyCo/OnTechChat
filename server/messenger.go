@@ -274,6 +274,7 @@ func (a *App) updateProfile(w http.ResponseWriter, r *http.Request, u User) {
 		}
 	}
 	var result User
+	oldMediaID := ""
 	e := a.store.update(func(st *State) error {
 		v, ok := st.Users[u.ID]
 		if !ok || v.Disabled {
@@ -286,9 +287,13 @@ func (a *App) updateProfile(w http.ResponseWriter, r *http.Request, u User) {
 		}
 		v.AvatarColor = in.AvatarColor
 		if in.AvatarImage != nil {
+			oldMediaID = v.AvatarMediaID
 			v.AvatarImage = img
+			v.AvatarMediaID = ""
+			v.AvatarMIME = ""
 			v.AvatarRevision = ""
 			if img != "" {
+				v.AvatarMIME = "image/jpeg"
 				v.AvatarRevision = digest(img)[:16]
 			}
 		}
@@ -300,28 +305,29 @@ func (a *App) updateProfile(w http.ResponseWriter, r *http.Request, u User) {
 		fail(w, e)
 		return
 	}
+	if oldMediaID != "" {
+		a.removeAvatarMediaFile(oldMediaID)
+	}
 	a.directoryChanged()
 	respond(w, 200, a.profileWithPresence(result))
 }
 func (a *App) avatar(w http.ResponseWriter, r *http.Request, u User) {
-	var data []byte
+	var mediaID, mime, imgB64 string
 	e := a.store.view(func(st *State) error {
 		v, ok := st.Users[r.PathValue("id")]
-		if !ok || v.Disabled || v.AvatarImage == "" {
+		if !ok || v.Disabled || (v.AvatarMediaID == "" && v.AvatarImage == "") {
 			return notfound()
 		}
-		var e error
-		data, e = base64.StdEncoding.DecodeString(v.AvatarImage)
-		return e
+		mediaID = v.AvatarMediaID
+		mime = v.AvatarMIME
+		imgB64 = v.AvatarImage
+		return nil
 	})
 	if e != nil {
 		fail(w, e)
 		return
 	}
-	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Content-Disposition", "inline")
-	w.WriteHeader(200)
-	_, _ = w.Write(data)
+	a.serveAvatarMedia(w, r, mediaID, mime, imgB64)
 }
 func (a *App) favoriteFriend(w http.ResponseWriter, r *http.Request, u User) {
 	var in struct {

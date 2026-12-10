@@ -205,7 +205,7 @@ func resolveEffectiveAIMood(st *State, profile AIProfile, available bool, nowUni
 
 // 온테크 AI는 서버 전체에 단 1명만 존재하므로 모든 사용자에게 동일한 공유 프로필 아이콘을 표시합니다.
 func resolveEffectiveAIAvatar(_ User, profile AIProfile) (imgB64, rev string) {
-	if profile.AvatarImage != "" {
+	if profile.AvatarMediaID != "" || profile.AvatarImage != "" {
 		return profile.AvatarImage, profile.AvatarRevision
 	}
 	return "", ""
@@ -379,8 +379,10 @@ func applyAIPersonaUpdate(st *State, ownerID string, turn AgentPlannerTurn, medi
 			u.AIAvatarUpdatedAt = ts
 			userChanged = true
 		}
-		if profile.AvatarImage != "" || profile.AvatarRevision != "" {
+		if profile.AvatarImage != "" || profile.AvatarMediaID != "" || profile.AvatarRevision != "" {
 			profile.AvatarImage = ""
+			profile.AvatarMediaID = ""
+			profile.AvatarMIME = ""
 			profile.AvatarRevision = ""
 			profile.AvatarUpdatedAt = ts
 			sharedChanged = true
@@ -403,6 +405,8 @@ func applyAIPersonaUpdate(st *State, ownerID string, turn AgentPlannerTurn, medi
 			if encoded, err := resizeAvatarFromBytes(raw); err == nil {
 				rev := digest(encoded)[:16]
 				profile.AvatarImage = encoded
+				profile.AvatarMediaID = ""
+				profile.AvatarMIME = "image/jpeg"
 				profile.AvatarRevision = rev
 				profile.AvatarUpdatedAt = ts
 				sharedChanged = true

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/base64"
 	"net/http"
 	"sort"
 	"strings"
@@ -26,6 +25,8 @@ type AIProfile struct {
 	Name                string          `json:"name"`
 	Avatar              string          `json:"avatar"`
 	AvatarImage         string          `json:"avatar_image,omitempty"`
+	AvatarMediaID       string          `json:"avatar_media_id,omitempty"`
+	AvatarMIME          string          `json:"avatar_mime,omitempty"`
 	AvatarRevision      string          `json:"avatar_revision,omitempty"`
 	AvatarUpdatedAt     int64           `json:"avatar_updated_at,omitempty"`
 	Description         string          `json:"description"`
@@ -319,28 +320,26 @@ func (a *App) setAIFriendDefaultRoom(w http.ResponseWriter, r *http.Request, u U
 }
 
 func (a *App) aiAvatar(w http.ResponseWriter, r *http.Request, u User) {
-	var data []byte
+	var mediaID, mime, imgB64 string
 	e := a.store.view(func(st *State) error {
 		v, ok := st.Users[u.ID]
 		if !ok || v.Disabled {
 			return notfound()
 		}
-		imgB64, _ := resolveEffectiveAIAvatar(v, st.AIProfiles[defaultAIProfileID])
-		if imgB64 == "" {
+		profile := st.AIProfiles[defaultAIProfileID]
+		mediaID = profile.AvatarMediaID
+		mime = profile.AvatarMIME
+		imgB64, _ = resolveEffectiveAIAvatar(v, profile)
+		if mediaID == "" && imgB64 == "" {
 			return notfound()
 		}
-		var err error
-		data, err = base64.StdEncoding.DecodeString(imgB64)
-		return err
+		return nil
 	})
 	if e != nil {
 		fail(w, e)
 		return
 	}
-	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Content-Disposition", "inline")
-	w.WriteHeader(200)
-	_, _ = w.Write(data)
+	a.serveAvatarMedia(w, r, mediaID, mime, imgB64)
 }
 
 func (a *App) updateAIProfile(w http.ResponseWriter, r *http.Request, u User) {
@@ -379,7 +378,7 @@ func (a *App) updateAIProfile(w http.ResponseWriter, r *http.Request, u User) {
 			return
 		}
 	}
-	var savedName, rev, savedStatus string
+	var savedName, rev, savedStatus, oldMediaID string
 	var autoAllowed bool
 	ts := now()
 	e := a.store.update(func(st *State) error {
@@ -408,10 +407,14 @@ func (a *App) updateAIProfile(w http.ResponseWriter, r *http.Request, u User) {
 			}
 		}
 		if in.AvatarImage != nil {
+			oldMediaID = profile.AvatarMediaID
 			profile.AvatarImage = img
+			profile.AvatarMediaID = ""
+			profile.AvatarMIME = ""
 			profile.AvatarRevision = ""
 			profile.AvatarUpdatedAt = ts
 			if img != "" {
+				profile.AvatarMIME = "image/jpeg"
 				profile.AvatarRevision = digest(img)[:16]
 			}
 		}
@@ -435,6 +438,9 @@ func (a *App) updateAIProfile(w http.ResponseWriter, r *http.Request, u User) {
 	if e != nil {
 		fail(w, e)
 		return
+	}
+	if oldMediaID != "" {
+		a.removeAvatarMediaFile(oldMediaID)
 	}
 	a.directoryChanged()
 	respond(w, 200, map[string]any{

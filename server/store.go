@@ -22,6 +22,8 @@ type User struct {
 	PresenceStatus           string          `json:"presence_status,omitempty"`
 	AvatarColor              string          `json:"avatar_color,omitempty"`
 	AvatarImage              string          `json:"avatar_image,omitempty"`
+	AvatarMediaID            string          `json:"avatar_media_id,omitempty"`
+	AvatarMIME               string          `json:"avatar_mime,omitempty"`
 	AvatarRevision           string          `json:"avatar_revision,omitempty"`
 	AIAvatarImage            string          `json:"ai_avatar_image,omitempty"`
 	AIAvatarRevision         string          `json:"ai_avatar_revision,omitempty"`
