@@ -1,3 +1,20 @@
+# 완료 — 2026-12-10 서버 재실행·자동 업데이트·RDP/로그온 시 트레이 3중 자동 기동 복구 및 브리지 진단 강화 (v1.15.69)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.69` / 트레이 `1.15.69` / Android `1.8.15` (`versionCode 195`).
+- **원인**:
+  1. `v1.15.68`의 Session 0 자동 업데이트 트레이 재시작이 물리 콘솔(`WTSGetActiveConsoleSessionId`)만 조회해 원격 데스크톱(RDP)·다중 세션·연결 끊김 로그인 세션을 놓쳤고, Task Scheduler Job Object에서 분리(`CREATE_BREAKAWAY_FROM_JOB`)되지 않거나 `seclogon` 비활성 시 `CreateProcessWithTokenW`가 실패할 수 있었음.
+  2. `HKLM\...\Run`이 Windows `StartupApproved` 등으로 지연·차단된 PC에서 재부팅 후 트레이가 실행되지 않았고, `--start`/`--restart` 서버 재실행 경로에도 트레이 자동 확인·기동이 빠져 있었음.
+- **변경 내용** (`installer/tray_windows.go`, `installer/cli_bridge_windows.go`, `installer/inno_worker_windows.go`, `installer/main_windows.go`, `installer/runtime_dispatch_test.go`, `server/cli_bridge.go`, `server/ai_antigravity.go`):
+  - **Windows 로그온 예약 작업(`OnTechChatTrayAutoStart`) 추가**: `HKLM\...\Run`과 함께 `BUILTIN\Users(S-1-5-32-545)` `LeastPrivilege`, 로그온 5초 지연(`PT5S`), 무제한 실행(`PT0S`), 배터리 허용으로 등록해 재부팅·RDP 로그인 시 트레이가 안정적으로 기동(제거 시 함께 삭제).
+  - **3중 트레이 자동 기동 (`launchTrayAsDesktopUser`)**:
+    1. Session 1+ 설치/재실행: Explorer 토큰 `CreateProcessWithTokenW` → 실패 시 `schtasks /Run /TN OnTechChatTrayAutoStart` 폴백.
+    2. Session 0(`SYSTEM`) 자동 업데이트: `WTSEnumerateSessionsW`로 콘솔·활성 RDP·연결 끊긴 로그인 세션 전체에 `CreateProcessAsUserW`(`CREATE_BREAKAWAY_FROM_JOB` 우선 + 폴백, UTF-16 포인터 명시적 `KeepAlive`) 실행 + `schtasks /Run /TN OnTechChatTrayAutoStart` 보조 실행.
+    3. `--start` / `--restart` 서버 재실행 직후에도 트레이 자동 기동 수행, 결과를 `private\tray-launch.log`에 기록.
+  - **서버 브리지 원인 세분화 (`cliBridgeDiagnosticReason`)**: 브리지 미연결 시 단순 안내 대신 `브리지 미연결(트레이 미실행 또는 로그인 전)` / `브리지 연결 만료(마지막 신호 N초 전)` / `트레이 브리지 연결됨 · CLI 실행 파일 미발견`을 오류 메시지에 직접 표시.
+- **검증 및 배포 파일** (실제 운영 PC에서 `v1.15.69` 적용 후 자동 업데이트 및 서버 재실행/재부팅 직후 트레이 자동 기동·`private\tray-launch.log`·AI 채팅 동작 확인 필요):
+  - `installer` 테스트(`TestBuildTrayAutoStartTaskXML`, `TestUnifiedRuntimeDispatch`, `TestTrayEndpoint` 포함 `0.360s`), `server` 테스트(`1.323s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.69` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.69-x64.exe`: SHA256 `6d5a2946b0fc91d89201cb5dd4829e2450fbbd5e6b427c72b80de2e0af2ad8f7`.
+
 # 완료 — 2026-12-10 재부팅·자동 업데이트 후 트레이 CLI 브리지 자동 연결 복구 및 최초 실행 CLI 자동 예열 (v1.15.68)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.68` / 트레이 `1.15.68` / Android `1.8.15` (`versionCode 195`).

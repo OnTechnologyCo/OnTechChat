@@ -88,6 +88,25 @@ func activeCLIBridgeExecutable(providerType string) (string, bool) {
 	return cliBridgePrefix + providerType + "|" + exe, true
 }
 
+func cliBridgeDiagnosticReason(providerType string) string {
+	activeCLIBridge.mu.RLock()
+	port := activeCLIBridge.port
+	secret := activeCLIBridge.secret
+	updatedAt := activeCLIBridge.updatedAt
+	exe := strings.TrimSpace(activeCLIBridge.providers[providerType])
+	activeCLIBridge.mu.RUnlock()
+	if port <= 0 || secret == "" || updatedAt.IsZero() {
+		return "원인: 트레이 브리지 미연결(트레이 미실행 또는 로그인 전)"
+	}
+	if age := time.Since(updatedAt); age > cliBridgeFreshWindow {
+		return fmt.Sprintf("원인: 트레이 브리지 연결 만료(마지막 신호 %d초 전)", int(age.Seconds()))
+	}
+	if exe == "" {
+		return "원인: 트레이 브리지 연결됨, 사용자 세션에서 CLI 실행 파일 미발견"
+	}
+	return "원인: 브리지 연결 정상"
+}
+
 func formatCLIBridgeExecutable(raw string) string {
 	if !strings.HasPrefix(raw, cliBridgePrefix) {
 		return raw

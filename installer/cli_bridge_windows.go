@@ -98,18 +98,21 @@ func desktopUserFromToken(token syscall.Token) (sidText string, username string,
 }
 
 func desktopUserFromActiveConsoleSession() (sidText string, username string, ok bool) {
-	sessionID, _, _ := kernel.NewProc("WTSGetActiveConsoleSessionId").Call()
-	if uint32(sessionID) == 0xFFFFFFFF || uint32(sessionID) == 0 {
-		return "", "", false
-	}
+	enablePrivilege("SeTcbPrivilege")
 	wtsapi := syscall.NewLazyDLL("wtsapi32.dll")
-	var token syscall.Token
-	r, _, _ := wtsapi.NewProc("WTSQueryUserToken").Call(sessionID, uintptr(unsafe.Pointer(&token)))
-	if r == 0 {
-		return "", "", false
+	for _, sid := range enumerateUserSessionIDs() {
+		var token syscall.Token
+		r, _, _ := wtsapi.NewProc("WTSQueryUserToken").Call(uintptr(sid), uintptr(unsafe.Pointer(&token)))
+		if r == 0 {
+			continue
+		}
+		sidStr, name, found := desktopUserFromToken(token)
+		token.Close()
+		if found {
+			return sidStr, name, true
+		}
 	}
-	defer token.Close()
-	return desktopUserFromToken(token)
+	return "", "", false
 }
 
 func desktopUserFromExplorer() (sidText string, username string, ok bool) {

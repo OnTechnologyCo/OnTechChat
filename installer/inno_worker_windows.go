@@ -42,8 +42,10 @@ func installFromInno() error {
 	}
 	// Service installation succeeded; a desktop session might not exist in
 	// unattended installs. Log this separately without undoing a working service.
-	if err = launchTrayAsDesktopUser(p); err != nil {
-		fmt.Fprintln(os.Stderr, "Tray starts at next sign-in:", err)
+	trayErr := launchTrayAsDesktopUser(p)
+	logTrayLaunchResult(p, "install-worker", trayErr)
+	if trayErr != nil {
+		fmt.Fprintln(os.Stderr, "Tray starts at next sign-in:", trayErr)
 	}
 	return nil
 }

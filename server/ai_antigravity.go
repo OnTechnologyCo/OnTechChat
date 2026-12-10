@@ -131,7 +131,7 @@ func antigravityFailureWithBridge(ctx context.Context, diagnostic []byte, usedBr
 	switch {
 	case strings.Contains(text, "401"), strings.Contains(text, "unauthorized"), strings.Contains(text, "not logged"), strings.Contains(text, "login required"), strings.Contains(text, "please login"), strings.Contains(text, "please log in"), strings.Contains(text, "authentication"), strings.Contains(text, "unauthenticated"), strings.Contains(text, "sign in"), strings.Contains(text, "credentials"):
 		if !usedBridge {
-			code, message = "AI_CLI_AUTH_REQUIRED", "트레이 로컬 AI CLI 브리지가 서버에 연결되지 않아 서비스 계정(LocalService)으로 실행되었습니다. 서버 PC 재부팅 후 Windows 바탕화면 로그인 전이라면 로그인 후 자동 연결되며, 로그인 상태라면 작업표시줄 트레이 실행 여부와 트레이 우클릭 → 「로컬 AI CLI 연결」을 확인하세요."
+			code, message = "AI_CLI_AUTH_REQUIRED", "트레이 로컬 AI CLI 브리지가 서버에 연결되지 않아 서비스 계정(LocalService)으로 실행되었습니다 ("+cliBridgeDiagnosticReason("antigravity_cli")+"). 서버 PC 작업표시줄 트레이 실행 여부와 트레이 우클릭 → 「로컬 AI CLI 연결」을 확인하세요."
 		} else {
 			code, message = "AI_CLI_AUTH_REQUIRED", "Antigravity CLI 로그인이 필요합니다. 현재 로그인된 PC 계정에서 agy 로그인을 완료한 뒤 다시 시도하세요."
 		}

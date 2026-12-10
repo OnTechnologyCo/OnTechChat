@@ -717,6 +717,10 @@ func main() {
 		}
 		if err == nil && (*restart || *start) {
 			err = startService()
+			if err == nil {
+				trayErr := launchTrayAsDesktopUser(p)
+				logTrayLaunchResult(p, "service-start", trayErr)
+			}
 		}
 		if err == nil {
 			message("서비스 작업을 완료했습니다.", 0x40)

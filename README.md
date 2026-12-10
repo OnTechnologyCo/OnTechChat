@@ -8,12 +8,12 @@
 | 용도 | 공식 경로 |
 |---|---|
 | Android 1.8.15 소스 | android/OnTechChat/ |
-| Windows 서버 1.15.68 소스 | server/ |
+| Windows 서버 1.15.69 소스 | server/ |
 | Inno Setup / 내부 관리 실행 파일 / 트레이 | installer/OnTechChat.iss / installer/ / tray/ |
 | 유일한 빌드 진입점 | build.ps1 |
 | 배포 APK (직접 설치) | output/OnTechChat-v1.8.15-arm64.apk |
 | 배포 AAB (Google Play) | output/OnTechChat-v1.8.15-play.aab |
-| 서버 설치 파일 | output/OnTechChat-Server-Setup-v1.15.68-x64.exe |
+| 서버 설치 파일 | output/OnTechChat-Server-Setup-v1.15.69-x64.exe |
 | 배포 파일 해시 | output/manifest.json / SHA256SUMS.txt |
 | 빌드 중간 파일·로그 | .build/ |
 | 이전 버전 보관 | archive/ (수정·빌드·실행 금지) |
