@@ -1,3 +1,14 @@
+# 완료 — 2026-12-11 Android 앱 WebView에서 MCP OAuth 로그인 외부 브라우저 열기 수정 (v1.15.73)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.73` / 트레이 `1.15.73` / Android `1.8.15` (`versionCode 195`, APK 변경 없음).
+- **원인**: Android 앱 WebView(`MainActivity.cs`)는 보안상 `SetSupportMultipleWindows(false)` 및 `JavaScriptCanOpenWindowsAutomatically = false`로 설정되어 `window.open()`이 무시되며, 외부 HTTPS 링크는 사용자가 직접 탭한 메인 프레임 `<a href="https://...">`(`IsForMainFrame && HasGesture`)를 `ChatWeb.cs`가 감지해 외부 브라우저 열기 창을 띄우도록 구현되어 있었음.
+- **변경 내용** (`server/web/settings.js`, `server/web/messenger.css`):
+  - 「OAuth 로그인 연결」 클릭 후 `authorize_url`이 준비되면 해당 커넥터 카드 바로 아래에 **OAuth 로그인 안내 배너**와 실제 네이티브 `<a href>` 버튼(**「🌐 브라우저에서 OAuth 로그인 열기」** · 앱 WebView에서는 `target` 없이 메인 프레임 링크로, PC 브라우저에서는 팝업 + 새 창 폴백), **「링크 복사」**, **「연결 상태 확인」** 버튼을 즉시 표시하고 화면으로 스크롤.
+  - 휴대폰 외부 브라우저에서 OAuth 로그인을 마치고 앱으로 돌아오면 `visibilitychange` + 폴링으로 자동 감지해 커넥터 상태를 즉시 새로고침하며, 오류 발생 시에도 `toast()`로 바로 안내.
+- **검증 및 배포 파일** (실제 Android 앱에서 서버 `v1.15.73` 업데이트 후 OAuth 로그인 연결 → 「브라우저에서 OAuth 로그인 열기」 → 외부 브라우저 완료 → 앱 복귀 자동 연동 확인 필요):
+  - `node --check server/web/settings.js`, `server` MCP OAuth 테스트(`1.499s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.73` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.73-x64.exe`: SHA256 `b8e43319e1808fbd441433b94eb6427d93946fdf5349b78165cdc5d317b0af15`.
+
 # 완료 — 2026-12-11 원격 HTTP MCP 커넥터 OAuth 2.1(PKCE·동적 등록·자동 토큰 갱신) 지원 (v1.15.72)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.72` / 트레이 `1.15.72` / Android `1.8.15` (`versionCode 195`).

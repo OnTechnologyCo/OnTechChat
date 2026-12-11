@@ -263,8 +263,18 @@ async function showSettings(initialTab = 'general') {
  };
 
  let mcpOAuthWatchTimer = null;
- const launchMCPOAuth = async (srv) => {
-  setMCPStatus(`「${srv.name}」 OAuth 인증 정보를 조회하고 있습니다…`);
+ let mcpOAuthVisHandler = null;
+ const stopMCPOAuthWatch = () => {
+  clearInterval(mcpOAuthWatchTimer);
+  mcpOAuthWatchTimer = null;
+  if (mcpOAuthVisHandler) {
+   document.removeEventListener('visibilitychange', mcpOAuthVisHandler);
+   mcpOAuthVisHandler = null;
+  }
+ };
+ const launchMCPOAuth = async (srv, hostCard = null) => {
+  const isNativeApp = /OnTechChatAndroid\//.test(navigator.userAgent);
+  setMCPStatus(`「${srv.name}」 OAuth 인증 정보를 준비하고 있습니다…`);
   let body = {};
   const tryStart = async () => api('/mcp/servers/' + encodeURIComponent(srv.id) + '/oauth/start', 'POST', body);
   let res;
@@ -278,32 +288,76 @@ async function showSettings(initialTab = 'general') {
     body = { client_id: cid.trim(), client_secret: csec.trim() };
     res = await tryStart();
    } else {
+    toast(e.message || 'OAuth 로그인 준비에 실패했습니다.');
     throw e;
    }
   }
-  const popup = window.open(res.authorize_url, 'ontech-mcp-oauth', 'width=640,height=780,noopener=no');
-  if (!popup) {
-   setMCPStatus('팝업이 차단되었습니다. 아래 새 창으로 OAuth 로그인을 완료한 뒤 「연결 테스트」를 눌러 주세요.');
-   window.open(res.authorize_url, '_blank');
-  } else {
-   setMCPStatus(`「${srv.name}」 브라우저 OAuth 로그인 창을 열었습니다. 로그인을 완료하면 자동으로 연동됩니다…`);
+
+  let popup = null;
+  if (!isNativeApp) {
+   popup = window.open(res.authorize_url, 'ontech-mcp-oauth', 'width=640,height=780,noopener=no');
   }
-  clearInterval(mcpOAuthWatchTimer);
+
+  // Always show an inline real <a href> button (required on Android WebView where window.open is disabled,
+  // and as a popup-blocker fallback on desktop browsers).
+  document.querySelectorAll('.mcp-oauth-banner').forEach(n => n.remove());
+  const banner = el('div', 'mcp-oauth-banner');
+  banner.append(
+   el('strong', '', `🔐 「${srv.name}」 OAuth 로그인 준비 완료`),
+   el('p', '', isNativeApp
+    ? '아래 「브라우저에서 OAuth 로그인 열기」를 눌러 휴대폰 브라우저에서 로그인을 완료한 뒤 앱으로 돌아오면 자동으로 연결됩니다.'
+    : (popup ? '새 창에서 OAuth 로그인을 완료하면 자동으로 연동됩니다. 창이 보이지 않으면 아래 버튼을 눌러 주세요.' : '팝업이 차단되었습니다. 아래 버튼을 눌러 OAuth 로그인을 진행하세요.'))
+  );
+  const linkRow = el('div', 'mcp-oauth-banner-actions');
+  const openLink = el('a', 'primary mcp-oauth-link', isNativeApp ? '🌐 브라우저에서 OAuth 로그인 열기' : '🌐 OAuth 로그인 창 열기');
+  openLink.href = res.authorize_url;
+  if (!isNativeApp) {
+   openLink.target = '_blank';
+   openLink.rel = 'noopener noreferrer';
+  }
+  const copyBtn = action('링크 복사', async () => {
+   await navigator.clipboard.writeText(res.authorize_url);
+   toast('OAuth 로그인 링크를 복사했습니다.');
+  }, 'secondary');
+  const checkNowBtn = action('연결 상태 확인', async () => {
+   await refreshMCPPanel();
+   toast('커넥터 상태를 새로고침했습니다.');
+  }, 'secondary');
+  linkRow.append(openLink, copyBtn, checkNowBtn);
+  banner.append(linkRow);
+  if (hostCard && hostCard.isConnected) {
+   hostCard.append(banner);
+  } else {
+   mcpStatusMsg.after(banner);
+  }
+  banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  setMCPStatus(isNativeApp
+   ? `「${srv.name}」 아래 「브라우저에서 OAuth 로그인 열기」 버튼을 눌러 로그인하세요.`
+   : `「${srv.name}」 OAuth 로그인 창을 열었습니다. 로그인을 완료하면 자동으로 연동됩니다…`);
+
+  stopMCPOAuthWatch();
   const startedAt = Date.now(), prevTested = srv.last_tested_at || 0;
-  mcpOAuthWatchTimer = setInterval(async () => {
-   if (Date.now() - startedAt > 180000 || !$('settings-dialog')?.open) {
-    clearInterval(mcpOAuthWatchTimer); mcpOAuthWatchTimer = null; return;
+  const checkProgress = async () => {
+   if (Date.now() - startedAt > 300000 || !$('settings-dialog')?.open) {
+    stopMCPOAuthWatch(); return;
    }
    try {
     const listRes = await api('/mcp/servers');
     const cur = (listRes.servers || []).find(x => x.id === srv.id);
     if (cur && ((cur.oauth_connected && cur.last_tested_at > prevTested) || (popup && popup.closed))) {
-     clearInterval(mcpOAuthWatchTimer); mcpOAuthWatchTimer = null;
+     stopMCPOAuthWatch();
      await refreshMCPPanel();
-     if (cur.oauth_connected) setMCPStatus(`「${cur.name}」 OAuth 연결 완료 · ${cur.last_test_message || ''}`);
+     if (cur.oauth_connected) {
+      const msg = `「${cur.name}」 OAuth 연결 완료 · ${cur.last_test_message || ''}`;
+      setMCPStatus(msg);
+      toast(msg);
+     }
     }
    } catch {}
-  }, 1500);
+  };
+  mcpOAuthVisHandler = () => { if (!document.hidden) checkProgress(); };
+  document.addEventListener('visibilitychange', mcpOAuthVisHandler);
+  mcpOAuthWatchTimer = setInterval(checkProgress, 2000);
  };
 
  const mcpAddBtn = action('MCP 설치 · 연동 추가', async () => {
@@ -495,7 +549,7 @@ async function showSettings(initialTab = 'general') {
     if (srv.transport === 'http') {
      const oauthBtn = action(srv.oauth_connected ? 'OAuth 재연결' : 'OAuth 로그인 연결', async () => {
       oauthBtn.disabled = true;
-      try { await launchMCPOAuth(srv); } catch (e) { setMCPStatus(e.message, true); }
+      try { await launchMCPOAuth(srv, card); } catch (e) { setMCPStatus(e.message, true); toast(e.message); }
       finally { oauthBtn.disabled = false; }
      }, srv.oauth_required && !srv.oauth_connected ? 'primary' : 'secondary');
      actions.append(oauthBtn);
