@@ -34,9 +34,19 @@ type MCPServerConfig struct {
 	URL             string            `json:"url,omitempty"`
 	Env             map[string]string `json:"env,omitempty"`
 	SecretEnvEnc    map[string]string `json:"secret_env_enc,omitempty"`
-	Headers         map[string]string `json:"headers,omitempty"`
-	SecretHeaderEnc map[string]string `json:"secret_header_enc,omitempty"`
-	AccessScope     string            `json:"access_scope"` // "admin_only" | "all_users"
+	Headers              map[string]string `json:"headers,omitempty"`
+	SecretHeaderEnc      map[string]string `json:"secret_header_enc,omitempty"`
+	OAuthIssuer          string            `json:"oauth_issuer,omitempty"`
+	OAuthAuthEndpoint    string            `json:"oauth_auth_endpoint,omitempty"`
+	OAuthTokenEndpoint   string            `json:"oauth_token_endpoint,omitempty"`
+	OAuthClientID        string            `json:"oauth_client_id,omitempty"`
+	OAuthClientSecretEnc string            `json:"oauth_client_secret_enc,omitempty"`
+	OAuthScope           string            `json:"oauth_scope,omitempty"`
+	OAuthAccessEnc       string            `json:"oauth_access_enc,omitempty"`
+	OAuthRefreshEnc      string            `json:"oauth_refresh_enc,omitempty"`
+	OAuthExpiresAt       int64             `json:"oauth_expires_at,omitempty"`
+	OAuthRequired        bool              `json:"oauth_required,omitempty"`
+	AccessScope          string            `json:"access_scope"` // "admin_only" | "all_users"
 	TimeoutSeconds  int               `json:"timeout_seconds"`
 	InstalledDir    string            `json:"installed_dir,omitempty"`
 	InstalledAt     int64             `json:"installed_at,omitempty"`
@@ -492,6 +502,11 @@ func publicMCPServer(c MCPServerConfig) map[string]any {
 		"secret_env_keys":    secretEnvKeys,
 		"headers":            c.Headers,
 		"secret_header_keys": secretHdrKeys,
+		"oauth_connected":    c.OAuthAccessEnc != "",
+		"oauth_has_refresh":  c.OAuthRefreshEnc != "",
+		"oauth_expires_at":   c.OAuthExpiresAt,
+		"oauth_required":     c.OAuthRequired,
+		"oauth_client_id":    c.OAuthClientID,
 		"access_scope":       c.AccessScope,
 		"timeout_seconds":    c.TimeoutSeconds,
 		"installed":          c.InstalledDir != "",

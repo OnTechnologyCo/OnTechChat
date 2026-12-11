@@ -2,11 +2,15 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -167,5 +171,162 @@ func TestMCPValidationAndLogMasking(t *testing.T) {
 	})
 	if strings.Contains(note, "DO_NOT_LEAK") {
 		t.Fatalf("MCP call content leaked in progress log: %q", note)
+	}
+}
+
+func TestMCPOAuthPKCEDiscoveryRefreshAndRetry(t *testing.T) {
+	a, s, admin, _, _ := testApp(t)
+	at := loginTest(t, s, admin.Username)
+
+	var validToken atomic.Value
+	validToken.Store("tok-1")
+	var expectedChallenge atomic.Value
+	var oauthSrv *httptest.Server
+	oauthSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"resource":              oauthSrv.URL + "/mcp",
+				"authorization_servers": []string{oauthSrv.URL},
+				"scopes_supported":      []string{"mcp:tools"},
+			})
+		case "/.well-known/oauth-authorization-server":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":                 oauthSrv.URL,
+				"authorization_endpoint": oauthSrv.URL + "/authorize",
+				"token_endpoint":         oauthSrv.URL + "/token",
+				"registration_endpoint":  oauthSrv.URL + "/register",
+			})
+		case "/register":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(201)
+			_ = json.NewEncoder(w).Encode(map[string]any{"client_id": "dyn-client-1"})
+		case "/token":
+			_ = r.ParseForm()
+			grant := r.Form.Get("grant_type")
+			w.Header().Set("Content-Type", "application/json")
+			switch grant {
+			case "authorization_code":
+				if r.Form.Get("client_id") != "dyn-client-1" || r.Form.Get("code") != "auth-code-123" {
+					http.Error(w, `{"error":"invalid_grant"}`, 400)
+					return
+				}
+				sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
+				gotChallenge := base64.RawURLEncoding.EncodeToString(sum[:])
+				if want, _ := expectedChallenge.Load().(string); want != "" && gotChallenge != want {
+					http.Error(w, `{"error":"invalid_grant","error_description":"pkce mismatch"}`, 400)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"access_token":  "tok-1",
+					"refresh_token": "ref-1",
+					"token_type":    "Bearer",
+					"expires_in":    3600,
+				})
+			case "refresh_token":
+				if r.Form.Get("refresh_token") != "ref-1" {
+					http.Error(w, `{"error":"invalid_grant"}`, 400)
+					return
+				}
+				validToken.Store("tok-2")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"access_token":  "tok-2",
+					"refresh_token": "ref-2",
+					"token_type":    "Bearer",
+					"expires_in":    3600,
+				})
+			default:
+				http.Error(w, `{"error":"unsupported_grant_type"}`, 400)
+			}
+		case "/mcp":
+			wantTok := validToken.Load().(string)
+			if r.Header.Get("Authorization") != "Bearer "+wantTok {
+				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+oauthSrv.URL+`/.well-known/oauth-protected-resource"`)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(401)
+				_, _ = w.Write([]byte(`{"error":"invalid_token","error_description":"A valid access token is required"}`))
+				return
+			}
+			var rpc struct {
+				Method string `json:"method"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&rpc)
+			w.Header().Set("Content-Type", "application/json")
+			switch rpc.Method {
+			case "initialize":
+				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"oauth-mcp","version":"1.0"}}}`))
+			case "notifications/initialized":
+				w.WriteHeader(202)
+			case "tools/list":
+				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"who_am_i","description":"인증된 사용자 확인"}]}}`))
+			case "tools/call":
+				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"AUTH_OK:` + wantTok + `"}]}}`))
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer oauthSrv.Close()
+
+	// 1. Add OAuth HTTP MCP server -> detects 401 and sets oauth_required=true
+	code, body, _ := request(t, s, at, "POST", "/api/mcp/servers", map[string]any{
+		"id":           "oauth-demo",
+		"name":         "OAuth Demo Connector",
+		"transport":    "http",
+		"url":          oauthSrv.URL + "/mcp",
+		"access_scope": "admin_only",
+		"test_now":     true,
+	})
+	expectStatus(t, code, 201, body)
+	srvObj := decodeMap(t, body)["server"].(map[string]any)
+	if srvObj["oauth_required"] != true || srvObj["last_test_ok"] != false {
+		t.Fatalf("expected oauth_required=true on 401, got %+v", srvObj)
+	}
+
+	// 2. Start OAuth -> discovers endpoints, registers dynamic client, returns PKCE authorize_url
+	code, body, _ = request(t, s, at, "POST", "/api/mcp/servers/oauth-demo/oauth/start", map[string]any{})
+	expectStatus(t, code, 200, body)
+	authURLStr, _ := decodeMap(t, body)["authorize_url"].(string)
+	parsedAuth, err := url.Parse(authURLStr)
+	if err != nil || parsedAuth.Query().Get("code_challenge_method") != "S256" || parsedAuth.Query().Get("client_id") != "dyn-client-1" {
+		t.Fatalf("unexpected authorize_url: %q", authURLStr)
+	}
+	expectedChallenge.Store(parsedAuth.Query().Get("code_challenge"))
+	stateTok := parsedAuth.Query().Get("state")
+
+	// 3. Callback exchanges PKCE code, saves encrypted tokens, and auto-lists tools
+	cbResp, err := s.Client().Get(s.URL + "/api/mcp/oauth/callback?code=auth-code-123&state=" + url.QueryEscape(stateTok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cbResp.Body.Close()
+	if cbResp.StatusCode != 200 {
+		t.Fatalf("expected 200 on OAuth callback, got %d", cbResp.StatusCode)
+	}
+
+	// Verify tokens are stored encrypted and never exposed in list response
+	code, body, _ = request(t, s, at, "GET", "/api/mcp/servers", nil)
+	expectStatus(t, code, 200, body)
+	if strings.Contains(string(body), "tok-1") || strings.Contains(string(body), "ref-1") {
+		t.Fatal("OAuth tokens leaked in GET /api/mcp/servers")
+	}
+
+	// 4. Simulate token expiration on remote MCP -> agent call auto-refreshes ref-1 -> tok-2 and retries!
+	validToken.Store("tok-2")
+	callRes := a.agentJobs.toolMCPCall(context.Background(), AgentJob{OwnerID: admin.ID}, AgentToolCall{
+		ID: "oauth-c1", Name: "mcp.call", Target: "oauth-demo", Action: "who_am_i", Content: `{}`,
+	})
+	if !callRes.OK || !strings.Contains(callRes.Output, "AUTH_OK:tok-2") {
+		t.Fatalf("expected seamless auto-refresh + retry with tok-2, got %+v", callRes)
+	}
+
+	// 5. Disconnect OAuth clears tokens
+	code, body, _ = request(t, s, at, "POST", "/api/mcp/servers/oauth-demo/oauth/disconnect", map[string]any{})
+	expectStatus(t, code, 200, body)
+	discObj := decodeMap(t, body)["server"].(map[string]any)
+	if discObj["oauth_connected"] != false {
+		t.Fatalf("expected oauth_connected=false after disconnect, got %+v", discObj)
 	}
 }

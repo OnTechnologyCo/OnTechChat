@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -251,9 +252,14 @@ func (a *App) createMCPServer(w http.ResponseWriter, r *http.Request, u User) {
 		cfg.LastTestedAt = now()
 		if testErr != nil {
 			cfg.LastTestOK = false
+			var authReq mcpAuthRequiredError
+			if errors.As(testErr, &authReq) {
+				cfg.OAuthRequired = true
+			}
 			cfg.LastTestMessage = compactSnippet(testErr.Error(), 240)
 		} else {
 			cfg.LastTestOK = true
+			cfg.OAuthRequired = false
 			cfg.CachedTools = tools
 			cfg.LastTestMessage = fmt.Sprintf("연결 성공 · 도구 %d개 확인", len(tools))
 		}
@@ -476,6 +482,8 @@ func (a *App) testMCPServerEndpoint(w http.ResponseWriter, r *http.Request, u Us
 	} else {
 		msg = fmt.Sprintf("연결 성공 · 도구 %d개 확인", len(tools))
 	}
+	var authReq mcpAuthRequiredError
+	needsOAuth := testErr != nil && errors.As(testErr, &authReq)
 	var updated MCPServerConfig
 	_ = a.store.update(func(st *State) error {
 		srv, ok := st.MCPServers[id]
@@ -485,7 +493,10 @@ func (a *App) testMCPServerEndpoint(w http.ResponseWriter, r *http.Request, u Us
 		srv.LastTestedAt = testedAt
 		srv.LastTestOK = okFlag
 		srv.LastTestMessage = msg
-		if okFlag {
+		if needsOAuth {
+			srv.OAuthRequired = true
+		} else if okFlag {
+			srv.OAuthRequired = false
 			srv.CachedTools = tools
 		}
 		srv.UpdatedAt = testedAt

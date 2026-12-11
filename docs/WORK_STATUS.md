@@ -1,3 +1,16 @@
+# 완료 — 2026-12-11 원격 HTTP MCP 커넥터 OAuth 2.1(PKCE·동적 등록·자동 토큰 갱신) 지원 (v1.15.72)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.72` / 트레이 `1.15.72` / Android `1.8.15` (`versionCode 195`).
+- **원인**: 원격 HTTP MCP 커넥터가 OAuth 2.1 Bearer 액세스 토큰을 요구해 `HTTP 401 {"error":"invalid_token","error_description":"A valid access token is required..."}`를 반환했으나, 기존 HTTP MCP 클라이언트에 OAuth 2.1 로그인·토큰 갱신 흐름이 없었음.
+- **변경 내용** (`server/mcp_oauth.go`, `server/mcp.go`, `server/mcp_client.go`, `server/mcp_http.go`, `server/app.go`, `server/mcp_test.go`, `server/web/settings.js`):
+  - **MCP OAuth 2.1 자동 탐색·동적 등록·PKCE 로그인**: RFC 9728(`WWW-Authenticate resource_metadata` / `/.well-known/oauth-protected-resource`), RFC 8414/OIDC(`/.well-known/oauth-authorization-server`), RFC 7591 동적 클라이언트 등록(`registration_endpoint`, 미지원 서버는 Client ID/Secret 직접 입력 폴백), RFC 7636 `S256` PKCE, RFC 8707 `resource` 파라미터 구현.
+  - **엔드포인트**: `POST /api/mcp/servers/{id}/oauth/start`, `GET /api/mcp/oauth/callback`(1회용 256비트 `state` 검증, CSP 안전 완료 화면, 즉시 도구 목록 조회), `POST /api/mcp/servers/{id}/oauth/disconnect`.
+  - **암호화 저장 및 무중단 자동 갱신**: `access_token`·`refresh_token`·`client_secret`은 서버 키(`sealSetting`/`openSetting`)로 암호화 저장되며 조회 응답에 절대 노출되지 않음. 만료 60초 전 선제 갱신 및 호출 중 `HTTP 401` 수신 시 `refresh_token`으로 1회 자동 갱신 후 즉시 재시도.
+  - **서버 설정 → 커넥터 · MCP UI**: HTTP 커넥터 카드에 `🔑 OAuth 연결됨` / `🔐 OAuth 필요` 배지, **「OAuth 로그인 연결」** / **「OAuth 재연결」** / **「OAuth 해제」** 버튼, 신규 HTTP 커넥터가 401일 때 즉시 OAuth 로그인 창 연결 안내 및 완료 자동 갱신 추가.
+- **검증 및 배포 파일** (실제 운영 서버 PC에서 `v1.15.72` 업데이트 후 해당 원격 HTTP MCP 커넥터에서 「OAuth 로그인 연결」 완료 및 AI 도구 호출 확인 필요):
+  - `node --check server/web/settings.js`, `server` 단위 테스트(`TestMCPOAuthPKCEDiscoveryRefreshAndRetry` RFC 9728/8414 탐색·동적 등록·S256 PKCE·토큰 비노출·401 자동 갱신 재시도·연결 해제 및 `TestMCPHTTPServerLifecycleSecretsAndAgentRBAC`, `TestMCPValidationAndLogMasking` 포함 `1.508s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.72` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.72-x64.exe`: SHA256 `dae5b75d24e5f6d8415b70701b0d26607e0534ea9622bb96d363816b24b2cb63`.
+
 # 완료 — 2026-12-11 온테크 서버 커넥터 · MCP 원클릭 설치·연동 및 온테크 AI 에이전트 도구 통합 (v1.15.71)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.71` / 트레이 `1.15.71` / Android `1.8.15` (`versionCode 195`).

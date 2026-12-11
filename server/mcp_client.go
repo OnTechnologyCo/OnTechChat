@@ -253,20 +253,27 @@ func (m *mcpStdioSession) close() {
 // --- Streamable HTTP MCP transport ---
 
 type mcpHTTPSession struct {
-	client    *http.Client
-	endpoint  string
-	headers   map[string]string
-	sessionID string
-	nextID    int64
+	client       *http.Client
+	store        *Store
+	cfg          MCPServerConfig
+	endpoint     string
+	headers      map[string]string
+	sessionID    string
+	nextID       int64
+	refreshedTry bool
 }
 
-func openMCPHTTPSession(_ context.Context, s *Store, cfg MCPServerConfig) (*mcpHTTPSession, error) {
+func openMCPHTTPSession(ctx context.Context, s *Store, cfg MCPServerConfig) (*mcpHTTPSession, error) {
 	if err := validateMCPURL(cfg.URL); err != nil {
 		return nil, err
 	}
 	hdrs := map[string]string{}
+	hasAuthHeader := false
 	for k, v := range cfg.Headers {
 		hdrs[k] = v
+		if strings.EqualFold(k, "Authorization") && strings.TrimSpace(v) != "" {
+			hasAuthHeader = true
+		}
 	}
 	if len(cfg.SecretHeaderEnc) > 0 {
 		secrets, err := decryptMCPMap(s, "mcp-hdr/"+cfg.ID, cfg.SecretHeaderEnc)
@@ -275,6 +282,14 @@ func openMCPHTTPSession(_ context.Context, s *Store, cfg MCPServerConfig) (*mcpH
 		}
 		for k, v := range secrets {
 			hdrs[k] = v
+			if strings.EqualFold(k, "Authorization") && strings.TrimSpace(v) != "" {
+				hasAuthHeader = true
+			}
+		}
+	}
+	if !hasAuthHeader && s != nil && (cfg.OAuthAccessEnc != "" || cfg.OAuthRefreshEnc != "") {
+		if bearer, err := resolveMCPOAuthBearer(ctx, s, cfg); err == nil && bearer != "" {
+			hdrs["Authorization"] = "Bearer " + bearer
 		}
 	}
 	timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
@@ -288,6 +303,8 @@ func openMCPHTTPSession(_ context.Context, s *Store, cfg MCPServerConfig) (*mcpH
 				return errors.New("redirect blocked")
 			},
 		},
+		store:    s,
+		cfg:      cfg,
 		endpoint: cfg.URL,
 		headers:  hdrs,
 	}, nil
@@ -360,6 +377,16 @@ func (m *mcpHTTPSession) send(ctx context.Context, reqObj mcpJSONRPCRequest, exp
 	body, err := io.ReadAll(io.LimitReader(resp.Body, mcpMaxResponseSize))
 	if err != nil {
 		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		if m.store != nil && m.cfg.OAuthRefreshEnc != "" && !m.refreshedTry {
+			m.refreshedTry = true
+			if newTok, rErr := refreshMCPOAuthToken(ctx, m.store, m.cfg); rErr == nil && newTok != "" {
+				m.headers["Authorization"] = "Bearer " + newTok
+				return m.send(ctx, reqObj, expectResponse)
+			}
+		}
+		return nil, mcpAuthRequiredError{detail: compactSnippet(string(body), 180)}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		msg := compactSnippet(string(body), 180)

@@ -262,6 +262,50 @@ async function showSettings(initialTab = 'general') {
   mcpStatusMsg.classList.toggle('error', isErr);
  };
 
+ let mcpOAuthWatchTimer = null;
+ const launchMCPOAuth = async (srv) => {
+  setMCPStatus(`「${srv.name}」 OAuth 인증 정보를 조회하고 있습니다…`);
+  let body = {};
+  const tryStart = async () => api('/mcp/servers/' + encodeURIComponent(srv.id) + '/oauth/start', 'POST', body);
+  let res;
+  try {
+   res = await tryStart();
+  } catch (e) {
+   if ((e.message || '').includes('Client ID')) {
+    const cid = prompt(`「${srv.name}」 OAuth Client ID를 입력하세요:`);
+    if (!cid || !cid.trim()) { setMCPStatus('OAuth 연결을 취소했습니다.'); return; }
+    const csec = prompt(`「${srv.name}」 OAuth Client Secret (없으면 비워두고 확인):`) || '';
+    body = { client_id: cid.trim(), client_secret: csec.trim() };
+    res = await tryStart();
+   } else {
+    throw e;
+   }
+  }
+  const popup = window.open(res.authorize_url, 'ontech-mcp-oauth', 'width=640,height=780,noopener=no');
+  if (!popup) {
+   setMCPStatus('팝업이 차단되었습니다. 아래 새 창으로 OAuth 로그인을 완료한 뒤 「연결 테스트」를 눌러 주세요.');
+   window.open(res.authorize_url, '_blank');
+  } else {
+   setMCPStatus(`「${srv.name}」 브라우저 OAuth 로그인 창을 열었습니다. 로그인을 완료하면 자동으로 연동됩니다…`);
+  }
+  clearInterval(mcpOAuthWatchTimer);
+  const startedAt = Date.now(), prevTested = srv.last_tested_at || 0;
+  mcpOAuthWatchTimer = setInterval(async () => {
+   if (Date.now() - startedAt > 180000 || !$('settings-dialog')?.open) {
+    clearInterval(mcpOAuthWatchTimer); mcpOAuthWatchTimer = null; return;
+   }
+   try {
+    const listRes = await api('/mcp/servers');
+    const cur = (listRes.servers || []).find(x => x.id === srv.id);
+    if (cur && ((cur.oauth_connected && cur.last_tested_at > prevTested) || (popup && popup.closed))) {
+     clearInterval(mcpOAuthWatchTimer); mcpOAuthWatchTimer = null;
+     await refreshMCPPanel();
+     if (cur.oauth_connected) setMCPStatus(`「${cur.name}」 OAuth 연결 완료 · ${cur.last_test_message || ''}`);
+    }
+   } catch {}
+  }, 1500);
+ };
+
  const mcpAddBtn = action('MCP 설치 · 연동 추가', async () => {
   const transport = mcpTrSel.value;
   const name = mcpNameIn.value.trim() || mcpPkgIn.value.trim();
@@ -297,6 +341,9 @@ async function showSettings(initialTab = 'general') {
    mcpFormWrap.open = false;
    setMCPStatus('MCP 추가 완료: ' + res.server.name + (res.server.last_test_message ? ' · ' + res.server.last_test_message : ''));
    await refreshMCPPanel();
+   if (res.server?.transport === 'http' && res.server?.oauth_required && confirm(`「${res.server.name}」 커넥터는 OAuth 로그인이 필요합니다.\n지금 브라우저에서 OAuth 로그인 창을 열까요?`)) {
+    await launchMCPOAuth(res.server);
+   }
   } catch (e) {
    setMCPStatus(e.message, true);
   } finally {
@@ -414,6 +461,10 @@ async function showSettings(initialTab = 'general') {
      el('span', 'settings-ai-pill', srv.access_scope === 'all_users' ? '전체 사용자' : '관리자 전용'),
      el('span', 'settings-ai-pill', '도구 ' + (srv.tool_count || 0) + '개')
     );
+    if (srv.transport === 'http') {
+     if (srv.oauth_connected) badges.append(el('span', 'settings-ai-pill', '🔑 OAuth 연결됨'));
+     else if (srv.oauth_required) badges.append(el('span', 'settings-ai-pill', '🔐 OAuth 필요'));
+    }
     head.append(toggleWrap, badges);
     card.append(head);
 
@@ -441,6 +492,22 @@ async function showSettings(initialTab = 'general') {
     }
 
     const actions = el('div', 'mcp-card-actions');
+    if (srv.transport === 'http') {
+     const oauthBtn = action(srv.oauth_connected ? 'OAuth 재연결' : 'OAuth 로그인 연결', async () => {
+      oauthBtn.disabled = true;
+      try { await launchMCPOAuth(srv); } catch (e) { setMCPStatus(e.message, true); }
+      finally { oauthBtn.disabled = false; }
+     }, srv.oauth_required && !srv.oauth_connected ? 'primary' : 'secondary');
+     actions.append(oauthBtn);
+     if (srv.oauth_connected) {
+      actions.append(action('OAuth 해제', async () => {
+       if (!confirm(`「${srv.name}」 저장된 OAuth 토큰을 삭제할까요?`)) return;
+       await api('/mcp/servers/' + encodeURIComponent(srv.id) + '/oauth/disconnect', 'POST', {});
+       setMCPStatus(`${srv.name} OAuth 연결을 해제했습니다.`);
+       await refreshMCPPanel();
+      }, 'secondary'));
+     }
+    }
     const testBtn = action('연결 테스트', async () => {
      testBtn.disabled = true;
      setMCPStatus(`「${srv.name}」 MCP 연결 및 도구 목록을 확인하는 중…`);
