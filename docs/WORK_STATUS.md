@@ -1,3 +1,15 @@
+# 완료 — 2026-12-12 MCP OAuth 동적 등록 `Supported callback required` 해결 (스마트 HTTPS·로컬 콜백 자동 폴백·수동 완료 API) (v1.15.74)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.74` / 트레이 `1.15.74` / Android `1.8.15` (`versionCode 195`, APK 변경 없음).
+- **원인**: 원격 MCP OAuth 서버에 RFC 7591 동적 클라이언트 등록을 요청할 때, ① `http://` 비로컬 IP·프록시 환경에서 `X-Forwarded-Proto`/`AutoHTTPS.Domain`/`PublicURL`이 우선 반영되지 않거나 ② 원격 MCP 서비스가 보안상 사용자 도메인/IP 콜백을 거부하고 `http://localhost:<port>/callback`·`http://127.0.0.1:<port>/callback`(RFC 8252)만 허용해 `HTTP 400 {"error":"invalid_client_metadata","error_description":"Supported callback required"}`가 발생.
+- **변경 내용** (`server/mcp_oauth.go`, `server/mcp.go`, `server/app.go`, `server/mcp_test.go`, `server/web/settings.js`, `server/web/messenger.css`, `server/web/index.html`):
+  - **스마트 HTTPS 콜백 선택 (`mcpOAuthRedirectURI`)**: `X-Forwarded-Proto: https`, `AutoHTTPS.Domain`, `PublicURL` HTTPS 도메인을 우선 사용해 불필요한 일반 `http://` IP 콜백 전송을 차단.
+  - **RFC 8252 로컬 콜백 자동 폴백 (`startMCPOAuthLoopbackListener`)**: 동적 클라이언트 등록이 `HTTP 400` / `invalid_client_metadata` / `Supported callback required` 등 콜백 거부 오류를 반환하거나 기본 주소가 비로컬 HTTP인 경우, 서버가 자동으로 임시 로컬 콜백 수신기(`127.0.0.1:0` + IPv6 `[::1]` 병행, 완료 후/11분 자동 종료)를 열고 `http://127.0.0.1:<port>/callback`, `http://localhost:<port>/callback`, `/oauth/callback` 순으로 자동 재등록.
+  - **휴대폰·원격 브라우저 수동 완료 (`POST /api/mcp/servers/{id}/oauth/complete`)**: 로컬 콜백 폴백 시 OAuth 배너에 리다이렉트된 주소 붙여넣기 입력창과 **「연결 완료」** 버튼을 함께 제공해, 서버 PC 브라우저에서는 자동 완료되고 휴대폰·다른 PC에서도 리다이렉트된 URL(`code=`·`state=` 포함)을 붙여넣어 즉시 토큰 교환 완료 가능.
+- **검증 및 배포 파일** (실제 해당 원격 MCP 커넥터에서 서버 `v1.15.74` 업데이트 후 OAuth 로그인 연결 및 도구 조회 확인 필요):
+  - `node --check server/web/settings.js`, `server` MCP OAuth 단위 테스트 4종(`TestMCPOAuthLoopbackFallbackAndManualComplete` 포함 `2.044s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.74` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.74-x64.exe`: SHA256 `981866c797ce4bfb19ed94f7f772191ed8e5a51737698927a51ba34b5608f117`.
+
 # 완료 — 2026-12-11 Android 앱 WebView에서 MCP OAuth 로그인 외부 브라우저 열기 수정 (v1.15.73)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.73` / 트레이 `1.15.73` / Android `1.8.15` (`versionCode 195`, APK 변경 없음).

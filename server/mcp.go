@@ -41,6 +41,7 @@ type MCPServerConfig struct {
 	OAuthTokenEndpoint   string            `json:"oauth_token_endpoint,omitempty"`
 	OAuthClientID        string            `json:"oauth_client_id,omitempty"`
 	OAuthClientSecretEnc string            `json:"oauth_client_secret_enc,omitempty"`
+	OAuthRedirectURI     string            `json:"oauth_redirect_uri,omitempty"`
 	OAuthScope           string            `json:"oauth_scope,omitempty"`
 	OAuthAccessEnc       string            `json:"oauth_access_enc,omitempty"`
 	OAuthRefreshEnc      string            `json:"oauth_refresh_enc,omitempty"`

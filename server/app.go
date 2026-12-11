@@ -478,6 +478,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/mcp/servers/{id}/install", auth(a.installMCPServerEndpoint))
 	mux.HandleFunc("POST /api/mcp/servers/{id}/test", auth(a.testMCPServerEndpoint))
 	mux.HandleFunc("POST /api/mcp/servers/{id}/oauth/start", auth(a.startMCPOAuth))
+	mux.HandleFunc("POST /api/mcp/servers/{id}/oauth/complete", auth(a.completeMCPOAuthManual))
 	mux.HandleFunc("POST /api/mcp/servers/{id}/oauth/disconnect", auth(a.disconnectMCPOAuth))
 	mux.HandleFunc("GET /api/mcp/oauth/callback", a.callbackMCPOAuth)
 	mux.HandleFunc("POST /api/internal/cli-bridge/register", a.registerCLIBridge)

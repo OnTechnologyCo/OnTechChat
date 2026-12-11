@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -38,19 +39,21 @@ type mcpOAuthMetadata struct {
 }
 
 type mcpOAuthPending struct {
-	State         string
-	ServerID      string
-	UserID        string
-	RedirectURI   string
-	CodeVerifier  string
-	Issuer        string
-	AuthEndpoint  string
-	TokenEndpoint string
-	ClientID      string
-	ClientSecret  string
-	ResourceURL   string
-	Scope         string
-	ExpiresAt     time.Time
+	State            string
+	ServerID         string
+	UserID           string
+	RedirectURI      string
+	CodeVerifier     string
+	Issuer           string
+	AuthEndpoint     string
+	TokenEndpoint    string
+	ClientID         string
+	ClientSecret     string
+	ResourceURL      string
+	Scope            string
+	LoopbackFallback bool
+	Cleanup          func()
+	ExpiresAt        time.Time
 }
 
 var (
@@ -300,16 +303,123 @@ func randomOAuthState() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-func (a *App) mcpOAuthRedirectURI(r *http.Request) string {
-	scheme := "http"
-	if a.secureCookie(r) {
-		scheme = "https"
+func isLoopbackHost(hostport string) bool {
+	h := strings.TrimSpace(hostport)
+	if h == "" {
+		return false
 	}
-	host := strings.TrimSpace(r.Host)
-	if host == "" && a.cfg.PublicURL != "" {
-		return strings.TrimRight(a.cfg.PublicURL, "/") + "/api/mcp/oauth/callback"
+	if parsedHost, _, err := net.SplitHostPort(h); err == nil {
+		h = parsedHost
 	}
-	return scheme + "://" + host + "/api/mcp/oauth/callback"
+	h = strings.Trim(h, "[]")
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func isIPHost(hostport string) bool {
+	h := strings.TrimSpace(hostport)
+	if h == "" {
+		return false
+	}
+	if parsedHost, _, err := net.SplitHostPort(h); err == nil {
+		h = parsedHost
+	}
+	h = strings.Trim(h, "[]")
+	return net.ParseIP(h) != nil
+}
+
+func isLoopbackURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u == nil {
+		return false
+	}
+	return isLoopbackHost(u.Host)
+}
+
+func (a *App) mcpOAuthRedirectURI(r *http.Request) (uri string, isLoopback bool, isHTTPS bool) {
+	reqHTTPS := r.TLS != nil || a.secureCookie(r) || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+	reqHost := strings.TrimSpace(r.Host)
+
+	// 1. Prefer request HTTPS with a proper domain name (not raw IP).
+	if reqHTTPS && reqHost != "" && !isIPHost(reqHost) {
+		return "https://" + reqHost + "/api/mcp/oauth/callback", false, true
+	}
+	// 2. Prefer configured AutoHTTPS domain if enabled.
+	if a.cfg.AutoHTTPS.Enabled && strings.TrimSpace(a.cfg.AutoHTTPS.Domain) != "" {
+		dom := strings.TrimSpace(a.cfg.AutoHTTPS.Domain)
+		return "https://" + dom + "/api/mcp/oauth/callback", false, true
+	}
+	// 3. Prefer configured PublicURL when it is HTTPS with a domain name.
+	if pub := strings.TrimRight(strings.TrimSpace(a.cfg.PublicURL), "/"); pub != "" {
+		if u, err := url.Parse(pub); err == nil && strings.EqualFold(u.Scheme, "https") && u.Host != "" && !isIPHost(u.Host) {
+			return pub + "/api/mcp/oauth/callback", false, true
+		}
+	}
+	// 4. Request HTTPS even on IP address.
+	if reqHTTPS && reqHost != "" {
+		return "https://" + reqHost + "/api/mcp/oauth/callback", false, true
+	}
+	// 5. Request over loopback HTTP (e.g. local PC browser or unit tests).
+	if reqHost != "" && isLoopbackHost(reqHost) {
+		return "http://" + reqHost + "/api/mcp/oauth/callback", true, false
+	}
+	// 6. Configured PublicURL even if IP-based HTTPS.
+	if pub := strings.TrimRight(strings.TrimSpace(a.cfg.PublicURL), "/"); pub != "" {
+		if u, err := url.Parse(pub); err == nil && strings.EqualFold(u.Scheme, "https") && u.Host != "" {
+			return pub + "/api/mcp/oauth/callback", false, true
+		}
+	}
+	// 7. Plain HTTP on non-loopback (will trigger loopback fallback during DCR).
+	return "http://" + reqHost + "/api/mcp/oauth/callback", false, false
+}
+
+func isOAuthCallbackRejectedErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(err.Error())
+	return strings.Contains(low, "http 400") ||
+		strings.Contains(low, "invalid_client_metadata") ||
+		strings.Contains(low, "invalid_redirect_uri") ||
+		strings.Contains(low, "callback") ||
+		strings.Contains(low, "redirect_uri")
+}
+
+func (a *App) startMCPOAuthLoopbackListener() (int, func(), error) {
+	ln4, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return 0, nil, err
+	}
+	port := ln4.Addr().(*net.TCPAddr).Port
+	ln6, _ := net.Listen("tcp6", fmt.Sprintf("[::1]:%d", port))
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/callback", a.callbackMCPOAuth)
+	mux.HandleFunc("/oauth/callback", a.callbackMCPOAuth)
+	mux.HandleFunc("/api/mcp/oauth/callback", a.callbackMCPOAuth)
+	srv := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() { _ = srv.Serve(ln4) }()
+	if ln6 != nil {
+		go func() { _ = srv.Serve(ln6) }()
+	}
+	var once sync.Once
+	cleanup := func() {
+		once.Do(func() {
+			_ = srv.Close()
+			_ = ln4.Close()
+			if ln6 != nil {
+				_ = ln6.Close()
+			}
+		})
+	}
+	time.AfterFunc(11*time.Minute, cleanup)
+	return port, cleanup, nil
 }
 
 type mcpTokenResponse struct {
@@ -353,7 +463,7 @@ func exchangeMCPOAuthToken(ctx context.Context, tokenEndpoint string, form url.V
 	return out, nil
 }
 
-func saveMCPOAuthTokens(store *Store, serverID string, tok mcpTokenResponse, meta *mcpOAuthMetadata, clientID, clientSecret string) (MCPServerConfig, error) {
+func saveMCPOAuthTokens(store *Store, serverID string, tok mcpTokenResponse, meta *mcpOAuthMetadata, clientID, clientSecret, redirectURI string) (MCPServerConfig, error) {
 	accessEnc, err := sealSetting(store, "mcp-oauth/"+serverID+"/access", []byte(tok.AccessToken))
 	if err != nil {
 		return MCPServerConfig{}, err
@@ -402,6 +512,9 @@ func saveMCPOAuthTokens(store *Store, serverID string, tok mcpTokenResponse, met
 		if secretEnc != "" {
 			cur.OAuthClientSecretEnc = secretEnc
 		}
+		if redirectURI != "" {
+			cur.OAuthRedirectURI = redirectURI
+		}
 		cur.OAuthAccessEnc = accessEnc
 		if refreshEnc != "" {
 			cur.OAuthRefreshEnc = refreshEnc
@@ -445,7 +558,7 @@ func refreshMCPOAuthToken(ctx context.Context, store *Store, cfg MCPServerConfig
 	if err != nil {
 		return "", mcpAuthRequiredError{detail: err.Error()}
 	}
-	if _, err := saveMCPOAuthTokens(store, cfg.ID, tok, nil, cfg.OAuthClientID, clientSecret); err != nil {
+	if _, err := saveMCPOAuthTokens(store, cfg.ID, tok, nil, cfg.OAuthClientID, clientSecret, cfg.OAuthRedirectURI); err != nil {
 		return "", err
 	}
 	return tok.AccessToken, nil
@@ -481,6 +594,7 @@ func (a *App) startMCPOAuth(w http.ResponseWriter, r *http.Request, u User) {
 		ClientID     string `json:"client_id"`
 		ClientSecret string `json:"client_secret"`
 		Scope        string `json:"scope"`
+		RedirectURI  string `json:"redirect_uri"`
 	}
 	_ = decode(w, r, &in)
 
@@ -509,42 +623,128 @@ func (a *App) startMCPOAuth(w http.ResponseWriter, r *http.Request, u User) {
 		meta.Scope = cfg.OAuthScope
 	}
 
-	redirectURI := a.mcpOAuthRedirectURI(r)
+	primaryURI, primaryIsLoopback, primaryIsHTTPS := a.mcpOAuthRedirectURI(r)
+	redirectURI := primaryURI
+	customRedirect := strings.TrimSpace(in.RedirectURI)
+	if customRedirect != "" {
+		if u, uErr := url.Parse(customRedirect); uErr != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			fail(w, bad("올바른 Redirect URI 형식이 아닙니다."))
+			return
+		}
+		redirectURI = customRedirect
+	}
+
 	clientID := strings.TrimSpace(in.ClientID)
 	clientSecret := strings.TrimSpace(in.ClientSecret)
-	if clientID == "" {
-		clientID = cfg.OAuthClientID
-		if cfg.OAuthClientSecretEnc != "" {
-			if sec, e := openSetting(a.store, "mcp-oauth/"+cfg.ID+"/client_secret", cfg.OAuthClientSecretEnc); e == nil {
-				clientSecret = string(sec)
+	if clientID == "" && cfg.OAuthClientID != "" {
+		// Reuse saved client_id only if it is compatible with the current callback URI
+		// (never reuse a dynamically registered ephemeral loopback client_id on a different port).
+		savedIsLoopback := isLoopbackURL(cfg.OAuthRedirectURI)
+		canReuse := meta.RegistrationEndpoint == "" || (!savedIsLoopback && (cfg.OAuthRedirectURI == "" || cfg.OAuthRedirectURI == redirectURI))
+		if canReuse {
+			clientID = cfg.OAuthClientID
+			if cfg.OAuthClientSecretEnc != "" {
+				if sec, e := openSetting(a.store, "mcp-oauth/"+cfg.ID+"/client_secret", cfg.OAuthClientSecretEnc); e == nil {
+					clientSecret = string(sec)
+				}
 			}
 		}
 	}
+
+	var loopbackCleanup func()
+	loopbackFallback := false
+
 	if clientID == "" {
 		if meta.RegistrationEndpoint == "" {
 			fail(w, bad("이 OAuth 서버는 동적 클라이언트 등록을 지원하지 않습니다. Client ID를 직접 입력해 연결하세요."))
 			return
 		}
-		clientID, clientSecret, err = registerMCPOAuthClient(r.Context(), meta.RegistrationEndpoint, redirectURI)
-		if err != nil {
-			fail(w, apiError{502, err.Error()})
+		var lastRegErr error
+		var triedURIs []string
+
+		if customRedirect != "" {
+			triedURIs = append(triedURIs, customRedirect)
+			clientID, clientSecret, lastRegErr = registerMCPOAuthClient(r.Context(), meta.RegistrationEndpoint, customRedirect)
+			redirectURI = customRedirect
+		} else {
+			// Step A: Try primary server callback when it is HTTPS or already loopback.
+			if primaryIsHTTPS || primaryIsLoopback {
+				triedURIs = append(triedURIs, primaryURI)
+				clientID, clientSecret, lastRegErr = registerMCPOAuthClient(r.Context(), meta.RegistrationEndpoint, primaryURI)
+				if lastRegErr == nil {
+					redirectURI = primaryURI
+				}
+			}
+			// Step B: If primary was plain non-loopback HTTP OR rejected as an unsupported callback,
+			// fall back automatically to an RFC 8252 ephemeral loopback callback listener.
+			if clientID == "" && (!primaryIsHTTPS && !primaryIsLoopback || isOAuthCallbackRejectedErr(lastRegErr)) {
+				port, cleanup, lErr := a.startMCPOAuthLoopbackListener()
+				if lErr == nil {
+					candidates := []string{
+						fmt.Sprintf("http://127.0.0.1:%d/callback", port),
+						fmt.Sprintf("http://localhost:%d/callback", port),
+						fmt.Sprintf("http://localhost:%d/oauth/callback", port),
+						fmt.Sprintf("http://127.0.0.1:%d/oauth/callback", port),
+					}
+					for _, cand := range candidates {
+						triedURIs = append(triedURIs, cand)
+						cid, csec, rErr := registerMCPOAuthClient(r.Context(), meta.RegistrationEndpoint, cand)
+						if rErr == nil {
+							clientID = cid
+							clientSecret = csec
+							redirectURI = cand
+							loopbackFallback = true
+							loopbackCleanup = cleanup
+							lastRegErr = nil
+							break
+						}
+						lastRegErr = rErr
+						if !isOAuthCallbackRejectedErr(rErr) {
+							break
+						}
+					}
+					if clientID == "" {
+						cleanup()
+					}
+				}
+			}
+		}
+
+		if clientID == "" {
+			msg := "OAuth 클라이언트 등록에 실패했습니다."
+			if lastRegErr != nil {
+				msg = lastRegErr.Error()
+			}
+			if len(triedURIs) > 0 {
+				msg += " (시도한 콜백: " + strings.Join(triedURIs, ", ") + " — 이 MCP 서비스가 허용된 특정 앱/콜백만 지원한다면 Client ID를 직접 입력하거나 「비밀 키 설정」에서 Bearer 토큰을 사용해 주세요.)"
+			}
+			fail(w, apiError{502, msg})
 			return
 		}
 	}
 
 	verifier, challenge, err := generatePKCEVerifierAndChallenge()
 	if err != nil {
+		if loopbackCleanup != nil {
+			loopbackCleanup()
+		}
 		fail(w, err)
 		return
 	}
 	stateTok, err := randomOAuthState()
 	if err != nil {
+		if loopbackCleanup != nil {
+			loopbackCleanup()
+		}
 		fail(w, err)
 		return
 	}
 
 	authURL, err := url.Parse(meta.AuthEndpoint)
 	if err != nil {
+		if loopbackCleanup != nil {
+			loopbackCleanup()
+		}
 		fail(w, apiError{502, "OAuth 인증 URL 형식이 올바르지 않습니다."})
 		return
 	}
@@ -567,36 +767,45 @@ func (a *App) startMCPOAuth(w http.ResponseWriter, r *http.Request, u User) {
 	nowTime := time.Now()
 	for k, v := range mcpOAuthPendingMap {
 		if nowTime.After(v.ExpiresAt) {
+			if v.Cleanup != nil {
+				v.Cleanup()
+			}
 			delete(mcpOAuthPendingMap, k)
 		}
 	}
 	if len(mcpOAuthPendingMap) >= 32 {
-		for k := range mcpOAuthPendingMap {
+		for k, v := range mcpOAuthPendingMap {
+			if v.Cleanup != nil {
+				v.Cleanup()
+			}
 			delete(mcpOAuthPendingMap, k)
 			break
 		}
 	}
 	mcpOAuthPendingMap[stateTok] = mcpOAuthPending{
-		State:         stateTok,
-		ServerID:      cfg.ID,
-		UserID:        u.ID,
-		RedirectURI:   redirectURI,
-		CodeVerifier:  verifier,
-		Issuer:        meta.Issuer,
-		AuthEndpoint:  meta.AuthEndpoint,
-		TokenEndpoint: meta.TokenEndpoint,
-		ClientID:      clientID,
-		ClientSecret:  clientSecret,
-		ResourceURL:   meta.ResourceURL,
-		Scope:         meta.Scope,
-		ExpiresAt:     nowTime.Add(10 * time.Minute),
+		State:            stateTok,
+		ServerID:         cfg.ID,
+		UserID:           u.ID,
+		RedirectURI:      redirectURI,
+		CodeVerifier:     verifier,
+		Issuer:           meta.Issuer,
+		AuthEndpoint:     meta.AuthEndpoint,
+		TokenEndpoint:    meta.TokenEndpoint,
+		ClientID:         clientID,
+		ClientSecret:     clientSecret,
+		ResourceURL:      meta.ResourceURL,
+		Scope:            meta.Scope,
+		LoopbackFallback: loopbackFallback,
+		Cleanup:          loopbackCleanup,
+		ExpiresAt:        nowTime.Add(10 * time.Minute),
 	}
 	mcpOAuthMu.Unlock()
 
 	respond(w, 200, map[string]any{
-		"ok":            true,
-		"authorize_url": authURL.String(),
-		"redirect_uri":  redirectURI,
+		"ok":                true,
+		"authorize_url":     authURL.String(),
+		"redirect_uri":      redirectURI,
+		"loopback_fallback": loopbackFallback,
 	})
 }
 
@@ -617,31 +826,26 @@ func renderMCPOAuthResultHTML(w http.ResponseWriter, ok bool, title, detail stri
 		html.EscapeString(title), bg, color, badge, html.EscapeString(title), html.EscapeString(detail))
 }
 
-func (a *App) callbackMCPOAuth(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	stateTok := strings.TrimSpace(q.Get("state"))
-	if errCode := strings.TrimSpace(q.Get("error")); errCode != "" {
-		desc := strings.TrimSpace(q.Get("error_description"))
-		if desc == "" {
-			desc = errCode
-		}
-		renderMCPOAuthResultHTML(w, false, "MCP OAuth 인증 취소 또는 실패", desc)
-		return
-	}
-	code := strings.TrimSpace(q.Get("code"))
-	if stateTok == "" || code == "" {
-		renderMCPOAuthResultHTML(w, false, "잘못된 OAuth 콜백 요청", "인증 코드 또는 상태 값이 누락되었습니다.")
-		return
-	}
+func (a *App) completeMCPOAuthState(ctx context.Context, stateTok, code, expectedServerID string) (updated MCPServerConfig, testOK bool, testMsg, errTitle string, err error) {
 	mcpOAuthMu.Lock()
 	pending, exists := mcpOAuthPendingMap[stateTok]
 	if exists {
+		if expectedServerID != "" && pending.ServerID != expectedServerID {
+			mcpOAuthMu.Unlock()
+			return MCPServerConfig{}, false, "", "OAuth 상태 불일치", bad("현재 커넥터의 OAuth 인증 세션과 일치하지 않습니다.")
+		}
 		delete(mcpOAuthPendingMap, stateTok)
 	}
 	mcpOAuthMu.Unlock()
 	if !exists || time.Now().After(pending.ExpiresAt) {
-		renderMCPOAuthResultHTML(w, false, "OAuth 인증 세션이 만료되었습니다", "서버 설정 → 커넥터 · MCP에서 「OAuth 로그인 연결」을 다시 눌러 주세요.")
-		return
+		if pending.Cleanup != nil {
+			pending.Cleanup()
+		}
+		return MCPServerConfig{}, false, "", "OAuth 인증 세션이 만료되었습니다", bad("OAuth 인증 세션이 만료되었습니다. 서버 설정 → 커넥터 · MCP에서 「OAuth 로그인 연결」을 다시 눌러 주세요.")
+	}
+	if pending.Cleanup != nil {
+		// Allow any in-flight HTTP response on the ephemeral loopback server to finish cleanly before closing.
+		time.AfterFunc(2*time.Second, pending.Cleanup)
 	}
 
 	form := url.Values{
@@ -657,10 +861,9 @@ func (a *App) callbackMCPOAuth(w http.ResponseWriter, r *http.Request) {
 	if pending.ResourceURL != "" {
 		form.Set("resource", pending.ResourceURL)
 	}
-	tok, err := exchangeMCPOAuthToken(r.Context(), pending.TokenEndpoint, form)
+	tok, err := exchangeMCPOAuthToken(ctx, pending.TokenEndpoint, form)
 	if err != nil {
-		renderMCPOAuthResultHTML(w, false, "OAuth 토큰 발급 실패", err.Error())
-		return
+		return MCPServerConfig{}, false, "", "OAuth 토큰 발급 실패", apiError{502, err.Error()}
 	}
 	meta := &mcpOAuthMetadata{
 		Issuer:        pending.Issuer,
@@ -668,17 +871,15 @@ func (a *App) callbackMCPOAuth(w http.ResponseWriter, r *http.Request) {
 		TokenEndpoint: pending.TokenEndpoint,
 		Scope:         pending.Scope,
 	}
-	updated, err := saveMCPOAuthTokens(a.store, pending.ServerID, tok, meta, pending.ClientID, pending.ClientSecret)
+	updated, err = saveMCPOAuthTokens(a.store, pending.ServerID, tok, meta, pending.ClientID, pending.ClientSecret, pending.RedirectURI)
 	if err != nil {
-		renderMCPOAuthResultHTML(w, false, "OAuth 토큰 저장 실패", err.Error())
-		return
+		return MCPServerConfig{}, false, "", "OAuth 토큰 저장 실패", err
 	}
 
 	// Immediately verify connection & cache tools.
-	tools, testErr := mcpListTools(r.Context(), a.store, updated)
+	tools, testErr := mcpListTools(ctx, a.store, updated)
 	testedAt := now()
-	testMsg := ""
-	testOK := testErr == nil
+	testOK = testErr == nil
 	if testErr != nil {
 		testMsg = compactSnippet(testErr.Error(), 240)
 	} else {
@@ -697,17 +898,103 @@ func (a *App) callbackMCPOAuth(w http.ResponseWriter, r *http.Request) {
 		}
 		srv.UpdatedAt = testedAt
 		st.MCPServers[pending.ServerID] = srv
+		updated = srv
 		appendAudit(st, AuditEvent{
 			ActorID: pending.UserID, Action: "mcp.oauth.connect",
 			ResourceType: "mcp", ResourceID: pending.ServerID, Result: "allowed",
 		})
 		return nil
 	})
+	return updated, testOK, testMsg, "", nil
+}
+
+func (a *App) callbackMCPOAuth(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	stateTok := strings.TrimSpace(q.Get("state"))
+	if errCode := strings.TrimSpace(q.Get("error")); errCode != "" {
+		desc := strings.TrimSpace(q.Get("error_description"))
+		if desc == "" {
+			desc = errCode
+		}
+		renderMCPOAuthResultHTML(w, false, "MCP OAuth 인증 취소 또는 실패", desc)
+		return
+	}
+	code := strings.TrimSpace(q.Get("code"))
+	if stateTok == "" || code == "" {
+		renderMCPOAuthResultHTML(w, false, "잘못된 OAuth 콜백 요청", "인증 코드 또는 상태 값이 누락되었습니다.")
+		return
+	}
+	updated, testOK, testMsg, errTitle, err := a.completeMCPOAuthState(r.Context(), stateTok, code, "")
+	if err != nil {
+		if errTitle == "" {
+			errTitle = "OAuth 연결 실패"
+		}
+		renderMCPOAuthResultHTML(w, false, errTitle, err.Error())
+		return
+	}
 	if !testOK {
 		renderMCPOAuthResultHTML(w, true, "OAuth 토큰은 저장되었지만 도구 조회에 실패했습니다", testMsg)
 		return
 	}
 	renderMCPOAuthResultHTML(w, true, updated.Name+" OAuth 연결 완료", testMsg)
+}
+
+func (a *App) completeMCPOAuthManual(w http.ResponseWriter, r *http.Request, u User) {
+	if !isSuperadmin(u) {
+		fail(w, forbidden())
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	var in struct {
+		CallbackURL string `json:"callback_url"`
+		Code        string `json:"code"`
+		State       string `json:"state"`
+	}
+	if err := decode(w, r, &in); err != nil {
+		fail(w, err)
+		return
+	}
+	code := strings.TrimSpace(in.Code)
+	stateTok := strings.TrimSpace(in.State)
+	if raw := strings.TrimSpace(in.CallbackURL); raw != "" {
+		var q url.Values
+		if parsed, err := url.Parse(raw); err == nil && parsed != nil && parsed.RawQuery != "" {
+			q = parsed.Query()
+		} else if vals, err := url.ParseQuery(strings.TrimPrefix(raw, "?")); err == nil {
+			q = vals
+		}
+		if q != nil {
+			if errCode := strings.TrimSpace(q.Get("error")); errCode != "" {
+				desc := strings.TrimSpace(q.Get("error_description"))
+				if desc == "" {
+					desc = errCode
+				}
+				fail(w, bad("OAuth 인증 오류: "+desc))
+				return
+			}
+			if code == "" {
+				code = strings.TrimSpace(q.Get("code"))
+			}
+			if stateTok == "" {
+				stateTok = strings.TrimSpace(q.Get("state"))
+			}
+		}
+	}
+	if stateTok == "" || code == "" {
+		fail(w, bad("리다이렉트된 콜백 URL에서 code와 state를 찾지 못했습니다. 브라우저 주소창의 전체 URL을 그대로 복사해 붙여넣어 주세요."))
+		return
+	}
+	updated, testOK, testMsg, _, err := a.completeMCPOAuthState(r.Context(), stateTok, code, id)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	respond(w, 200, map[string]any{
+		"ok":      true,
+		"test_ok": testOK,
+		"message": testMsg,
+		"server":  publicMCPServer(updated),
+	})
 }
 
 func (a *App) disconnectMCPOAuth(w http.ResponseWriter, r *http.Request, u User) {
@@ -725,6 +1012,11 @@ func (a *App) disconnectMCPOAuth(w http.ResponseWriter, r *http.Request, u User)
 		cur.OAuthAccessEnc = ""
 		cur.OAuthRefreshEnc = ""
 		cur.OAuthExpiresAt = 0
+		if isLoopbackURL(cur.OAuthRedirectURI) {
+			cur.OAuthClientID = ""
+			cur.OAuthClientSecretEnc = ""
+		}
+		cur.OAuthRedirectURI = ""
 		cur.OAuthRequired = true
 		cur.LastTestOK = false
 		cur.LastTestMessage = "OAuth 연결을 해제했습니다."

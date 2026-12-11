@@ -330,3 +330,126 @@ func TestMCPOAuthPKCEDiscoveryRefreshAndRetry(t *testing.T) {
 		t.Fatalf("expected oauth_connected=false after disconnect, got %+v", discObj)
 	}
 }
+
+func TestMCPOAuthLoopbackFallbackAndManualComplete(t *testing.T) {
+	a, s, admin, _, _ := testApp(t)
+	a.cfg.PublicURL = "https://chat.ontech.example"
+	at := loginTest(t, s, admin.Username)
+
+	var expectedRedirect atomic.Value
+	var strictSrv *httptest.Server
+	strictSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/oauth-protected-resource":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"resource":              strictSrv.URL + "/mcp",
+				"authorization_servers": []string{strictSrv.URL},
+			})
+		case "/.well-known/oauth-authorization-server":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":                 strictSrv.URL,
+				"authorization_endpoint": strictSrv.URL + "/authorize",
+				"token_endpoint":         strictSrv.URL + "/token",
+				"registration_endpoint":  strictSrv.URL + "/register",
+			})
+		case "/register":
+			var reg struct {
+				RedirectURIs []string `json:"redirect_uris"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&reg)
+			w.Header().Set("Content-Type", "application/json")
+			// Simulate a strict provider that rejects custom domains AND 127.0.0.1,
+			// accepting ONLY http://localhost:<port>/callback!
+			if len(reg.RedirectURIs) != 1 || !strings.HasPrefix(reg.RedirectURIs[0], "http://localhost:") || !strings.HasSuffix(reg.RedirectURIs[0], "/callback") {
+				w.WriteHeader(400)
+				_, _ = w.Write([]byte(`{"error":"invalid_client_metadata","error_description":"Supported callback required"}`))
+				return
+			}
+			expectedRedirect.Store(reg.RedirectURIs[0])
+			w.WriteHeader(201)
+			_ = json.NewEncoder(w).Encode(map[string]any{"client_id": "strict-dyn-1"})
+		case "/token":
+			_ = r.ParseForm()
+			wantRedir, _ := expectedRedirect.Load().(string)
+			if r.Form.Get("client_id") != "strict-dyn-1" || r.Form.Get("redirect_uri") != wantRedir || r.Form.Get("code") != "code-manual-99" {
+				http.Error(w, `{"error":"invalid_grant"}`, 400)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "strict-tok-1",
+				"token_type":   "Bearer",
+				"expires_in":   3600,
+			})
+		case "/mcp":
+			if r.Header.Get("Authorization") != "Bearer strict-tok-1" {
+				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+strictSrv.URL+`/.well-known/oauth-protected-resource"`)
+				w.WriteHeader(401)
+				_, _ = w.Write([]byte(`{"error":"invalid_token"}`))
+				return
+			}
+			var rpc struct {
+				Method string `json:"method"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&rpc)
+			w.Header().Set("Content-Type", "application/json")
+			switch rpc.Method {
+			case "initialize":
+				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"strict-mcp","version":"1.0"}}}`))
+			case "notifications/initialized":
+				w.WriteHeader(202)
+			case "tools/list":
+				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"strict_ping","description":"ping"}]}}`))
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer strictSrv.Close()
+
+	code, body, _ := request(t, s, at, "POST", "/api/mcp/servers", map[string]any{
+		"id":           "strict-oauth",
+		"name":         "Strict OAuth MCP",
+		"transport":    "http",
+		"url":          strictSrv.URL + "/mcp",
+		"access_scope": "admin_only",
+		"test_now":     true,
+	})
+	expectStatus(t, code, 201, body)
+
+	// Start OAuth -> primary HTTPS callback rejected with "Supported callback required",
+	// automatically falls back to ephemeral http://localhost:<port>/callback!
+	code, body, _ = request(t, s, at, "POST", "/api/mcp/servers/strict-oauth/oauth/start", map[string]any{})
+	expectStatus(t, code, 200, body)
+	startMap := decodeMap(t, body)
+	if startMap["loopback_fallback"] != true {
+		t.Fatalf("expected loopback_fallback=true, got %+v", startMap)
+	}
+	redirURI, _ := startMap["redirect_uri"].(string)
+	if !strings.HasPrefix(redirURI, "http://localhost:") || !strings.HasSuffix(redirURI, "/callback") {
+		t.Fatalf("unexpected fallback redirect_uri: %q", redirURI)
+	}
+	authURLStr, _ := startMap["authorize_url"].(string)
+	parsedAuth, err := url.Parse(authURLStr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateTok := parsedAuth.Query().Get("state")
+
+	// Complete manually by pasting the redirected localhost URL (as an Android/remote user would).
+	pastedURL := redirURI + "?code=code-manual-99&state=" + url.QueryEscape(stateTok)
+	code, body, _ = request(t, s, at, "POST", "/api/mcp/servers/strict-oauth/oauth/complete", map[string]any{
+		"callback_url": pastedURL,
+	})
+	expectStatus(t, code, 200, body)
+	doneMap := decodeMap(t, body)
+	if doneMap["test_ok"] != true {
+		t.Fatalf("expected test_ok=true after manual completion, got %+v", doneMap)
+	}
+	srvObj := doneMap["server"].(map[string]any)
+	if srvObj["oauth_connected"] != true || srvObj["tool_count"].(float64) != 1 {
+		t.Fatalf("expected connected server with 1 tool, got %+v", srvObj)
+	}
+}

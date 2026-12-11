@@ -302,11 +302,14 @@ async function showSettings(initialTab = 'general') {
   // and as a popup-blocker fallback on desktop browsers).
   document.querySelectorAll('.mcp-oauth-banner').forEach(n => n.remove());
   const banner = el('div', 'mcp-oauth-banner');
+  const isLoopback = !!res.loopback_fallback;
   banner.append(
    el('strong', '', `🔐 「${srv.name}」 OAuth 로그인 준비 완료`),
-   el('p', '', isNativeApp
-    ? '아래 「브라우저에서 OAuth 로그인 열기」를 눌러 휴대폰 브라우저에서 로그인을 완료한 뒤 앱으로 돌아오면 자동으로 연결됩니다.'
-    : (popup ? '새 창에서 OAuth 로그인을 완료하면 자동으로 연동됩니다. 창이 보이지 않으면 아래 버튼을 눌러 주세요.' : '팝업이 차단되었습니다. 아래 버튼을 눌러 OAuth 로그인을 진행하세요.'))
+   el('p', '', isLoopback
+    ? '이 MCP 서비스는 로컬(localhost) 콜백만 허용합니다. 서버 PC 브라우저에서는 로그인 직후 자동 완료되며, 휴대폰·다른 PC 브라우저에서 로그인 후 「연결할 수 없음」 화면이 뜨면 브라우저 주소창의 전체 URL(code=… 포함)을 복사해 아래에 붙여넣고 「연결 완료」를 누르세요.'
+    : (isNativeApp
+      ? '아래 「브라우저에서 OAuth 로그인 열기」를 눌러 휴대폰 브라우저에서 로그인을 완료한 뒤 앱으로 돌아오면 자동으로 연결됩니다.'
+      : (popup ? '새 창에서 OAuth 로그인을 완료하면 자동으로 연동됩니다. 창이 보이지 않으면 아래 버튼을 눌러 주세요.' : '팝업이 차단되었습니다. 아래 버튼을 눌러 OAuth 로그인을 진행하세요.')))
   );
   const linkRow = el('div', 'mcp-oauth-banner-actions');
   const openLink = el('a', 'primary mcp-oauth-link', isNativeApp ? '🌐 브라우저에서 OAuth 로그인 열기' : '🌐 OAuth 로그인 창 열기');
@@ -325,15 +328,44 @@ async function showSettings(initialTab = 'general') {
   }, 'secondary');
   linkRow.append(openLink, copyBtn, checkNowBtn);
   banner.append(linkRow);
+  if (isLoopback) {
+   const manualRow = el('div', 'mcp-oauth-manual-row');
+   const cbInput = el('input');
+   cbInput.type = 'url';
+   cbInput.placeholder = '리다이렉트된 주소 붙여넣기 (http://127.0.0.1:.../callback?code=...&state=...)';
+   const completeBtn = action('연결 완료', async () => {
+    const val = (cbInput.value || '').trim();
+    if (!val) { toast('리다이렉트된 콜백 URL을 붙여넣어 주세요.'); cbInput.focus(); return; }
+    completeBtn.disabled = true;
+    try {
+     const doneRes = await api('/mcp/servers/' + encodeURIComponent(srv.id) + '/oauth/complete', 'POST', { callback_url: val });
+     stopMCPOAuthWatch();
+     banner.remove();
+     const msg = `「${srv.name}」 OAuth 연결 완료 · ${doneRes.message || ''}`;
+     setMCPStatus(msg, !doneRes.test_ok);
+     toast(msg);
+     await refreshMCPPanel();
+    } catch (e) {
+     setMCPStatus(e.message, true);
+     toast(e.message);
+    } finally {
+     completeBtn.disabled = false;
+    }
+   }, 'primary');
+   manualRow.append(cbInput, completeBtn);
+   banner.append(manualRow);
+  }
   if (hostCard && hostCard.isConnected) {
    hostCard.append(banner);
   } else {
    mcpStatusMsg.after(banner);
   }
   banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  setMCPStatus(isNativeApp
-   ? `「${srv.name}」 아래 「브라우저에서 OAuth 로그인 열기」 버튼을 눌러 로그인하세요.`
-   : `「${srv.name}」 OAuth 로그인 창을 열었습니다. 로그인을 완료하면 자동으로 연동됩니다…`);
+  setMCPStatus(isLoopback
+   ? `「${srv.name}」 로컬 콜백 방식으로 OAuth 로그인을 준비했습니다. 로그인 완료 후 자동 연동되거나 콜백 URL을 붙여넣어 완료하세요.`
+   : (isNativeApp
+     ? `「${srv.name}」 아래 「브라우저에서 OAuth 로그인 열기」 버튼을 눌러 로그인하세요.`
+     : `「${srv.name}」 OAuth 로그인 창을 열었습니다. 로그인을 완료하면 자동으로 연동됩니다…`));
 
   stopMCPOAuthWatch();
   const startedAt = Date.now(), prevTested = srv.last_tested_at || 0;
