@@ -1,3 +1,17 @@
+# 완료 — 2026-12-11 온테크 서버 커넥터 · MCP 원클릭 설치·연동 및 온테크 AI 에이전트 도구 통합 (v1.15.71)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.71` / 트레이 `1.15.71` / Android `1.8.15` (`versionCode 195`).
+- **변경 내용** (`server/mcp.go`, `server/mcp_client.go`, `server/mcp_http.go`, `server/mcp_windows.go`, `server/mcp_other.go`, `server/mcp_test.go`, `server/store.go`, `server/authorization.go`, `server/app.go`, `server/agent_planner.go`, `server/agent_jobs.go`, `server/web/settings.js`, `server/web/messenger.css`, `server/web/help.js`):
+  - **순수 Go MCP JSON-RPC 2.0 클라이언트 엔진 (`stdio` + `Streamable HTTP`)**: `initialize` → `notifications/initialized` → `tools/list` / `tools/call` 표준 프로토콜 구현. HTTP 응답은 일반 JSON과 SSE(`text/event-stream`) 및 `Mcp-Session-Id` 세션 헤더를 모두 지원하며 리다이렉트 차단·비밀 키 서버 암호화(`sealSetting`/`openSetting`)·바이너리 응답 안전 요약 적용.
+  - **npm MCP 패키지 원클릭 설치기 (`DataDir/mcp-packages/<id>`)**: 패키지명 엄격 검증 후 `npm install --omit=dev --prefix`로 격리 설치하고 `package.json` `bin` 진입점을 자동 감지해 `node.exe`로 직접 실행(`LocalService` 환경에서도 빠른 시작 및 오프라인 유지, 삭제 시 패키지 폴더 자동 정리).
+  - **최고관리자 서버 설정 → 「커넥터 · MCP」 탭 UI 및 REST API (`/api/mcp/presets`, `/api/mcp/servers`, `install`, `test`)**:
+    - 추천 커넥터 프리셋 8종 원클릭 설치·연동: GitHub, Notion, Brave 검색, 지식 그래프 메모리, 단계적 심층 사고, Context7 기술 문서, 지정 폴더 파일 시스템, 원격 HTTP 커넥터.
+    - 커스텀 npm 패키지·로컬 stdio 명령(`node`/`python`/`uvx`/절대경로)·원격 HTTP URL 직접 추가, 비밀 환경변수/HTTP 헤더 암호화 저장·수정, 연결 테스트 및 검색된 도구 목록 확인, 사용 권한(`관리자 전용` 기본 / `전체 사용자 허용`) 즉시 전환(서버 재시작 불필요).
+  - **온테크 AI 에이전트 도구 통합**: `AgentPlannerInput.MCPServers`에 현재 사용자가 허용된 활성 커넥터와 캐시 도구 목록을 자동 전달하고, `mcp.list_tools`·`mcp.call` 구조화 도구 추가(매 호출마다 서버가 역할·권한 재검사, 진행 로그에 민감 인자 비노출, 감사 로그 기록).
+- **검증 및 배포 파일** (실제 운영 서버 PC에서 `v1.15.71` 업데이트 후 「서버 설정 → 커넥터 · MCP」에서 프리셋 설치·연결 테스트 및 AI 채팅 호출 확인 필요):
+  - `node --check server/web/settings.js`·`help.js`, `server` 단위 테스트(`TestMCPHTTPServerLifecycleSecretsAndAgentRBAC` 암호화 비밀 헤더·SSE 파싱·`admin_only`/`all_users` 권한 분리·바이너리 안전 요약·삭제 정리 및 `TestMCPValidationAndLogMasking`, `TestAgentBrowserToolsPermissionsAndBridge`, `TestAntigravityAgentPlannerStructuredOutput` 포함 `0.982s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.71` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.71-x64.exe`: SHA256 `be77de4c2c8b7b2dbfb6d939218327971814bb330d41228cdb3ab6fc4a85ee34`.
+
 # 완료 — 2026-12-10 사용자 프로필 · AI 프로필 움직이는 GIF 및 짧은 영상(MP4/WebM) 지원 (v1.15.70)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.70` / 트레이 `1.15.70` / Android `1.8.15` (`versionCode 195`).

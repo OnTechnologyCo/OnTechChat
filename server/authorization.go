@@ -169,6 +169,10 @@ func ensureAgentStateMaps(st *State) bool {
 		st.AgentArtifacts = map[string]AgentArtifact{}
 		changed = true
 	}
+	if st.MCPServers == nil {
+		st.MCPServers = map[string]MCPServerConfig{}
+		changed = true
+	}
 	if st.ProgramDefinitions == nil {
 		st.ProgramDefinitions = map[string]ProgramDefinition{}
 		changed = true

@@ -174,10 +174,11 @@
      ]
     },
     {
-     title:'AI 연결 및 AI 전용 브라우저 설정',
-     tags:'AI설정 Antigravity Codex Claude OpenAI 브리지 전용브라우저 로그인',
+     title:'AI 연결 · MCP 연동 및 AI 전용 브라우저 설정',
+     tags:'AI설정 MCP 설치 연동 stdio http 도구 Antigravity Codex Claude OpenAI 브리지 전용브라우저 로그인',
      steps:[
       '「서버 설정 → AI 대화」에서 사용할 AI 연결(Antigravity CLI, Codex CLI, Claude CLI, OpenAI API)과 모델을 선택하고 연결 확인 후 저장합니다.',
+      '「서버 설정 → MCP 연동」에서 추천 MCP(지식 메모리, 단계적 사고, 폴더 파일시스템, Context7 등)를 원클릭으로 설치하거나 원하는 npm 패키지·로컬 stdio·원격 HTTP MCP 서버를 연동해 AI 에이전트 도구로 즉시 사용할 수 있습니다(비밀 키/토큰 암호화 저장, 관리자 전용/전체 사용자 권한 설정 지원).',
       'Antigravity·Claude처럼 PC 사용자 로그인을 쓰는 CLI는 서버 PC 트레이 우클릭 → 「로컬 AI CLI 연결」이 켜져 있어야 합니다. Codex 공용 로그인은 트레이 「서버용 Codex 로그인…」을 사용합니다.',
       '웹사이트 로그인이 필요한 자동화 작업은 트레이 우클릭 → 「AI 전용 브라우저 열기 (로그인·인증)」에서 한 번 로그인해 두면 전용 프로필에 세션이 유지되어 이후 AI가 스스로 작업을 이어갈 수 있습니다.'
      ]

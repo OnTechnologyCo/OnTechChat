@@ -150,6 +150,7 @@ type State struct {
 	MailCursors           map[string]MailCursor             `json:"mail_cursors"`
 	AIRequests            map[string]AIRequest              `json:"ai_requests"`
 	AISchedules           map[string]AISchedule             `json:"ai_schedules,omitempty"`
+	MCPServers            map[string]MCPServerConfig        `json:"mcp_servers,omitempty"`
 }
 
 var errUnchanged = errors.New("unchanged transaction")
@@ -165,7 +166,7 @@ type Store struct {
 }
 
 func emptyState() State {
-	return State{Schema: 1, NextMessage: 1, Users: map[string]User{}, Sessions: map[string]Session{}, Rooms: map[string]Room{}, Messages: []Message{}, Files: map[string]Attachment{}, Devices: map[string]Device{}, Outbox: map[string]Outbox{}, MailCursors: map[string]MailCursor{}, AIRequests: map[string]AIRequest{}, AISchedules: map[string]AISchedule{}, AIProfiles: map[string]AIProfile{}, AIDefaultRooms: map[string]string{}, AccessGrants: map[string]AccessGrant{}, AgentProjects: map[string]AgentProject{}, AgentJobs: map[string]AgentJob{}, AgentArtifacts: map[string]AgentArtifact{}, ProgramDefinitions: map[string]ProgramDefinition{}, ProgramInstances: map[string]ProgramInstance{}, AuditEvents: []AuditEvent{}}
+	return State{Schema: 1, NextMessage: 1, Users: map[string]User{}, Sessions: map[string]Session{}, Rooms: map[string]Room{}, Messages: []Message{}, Files: map[string]Attachment{}, Devices: map[string]Device{}, Outbox: map[string]Outbox{}, MailCursors: map[string]MailCursor{}, AIRequests: map[string]AIRequest{}, AISchedules: map[string]AISchedule{}, MCPServers: map[string]MCPServerConfig{}, AIProfiles: map[string]AIProfile{}, AIDefaultRooms: map[string]string{}, AccessGrants: map[string]AccessGrant{}, AgentProjects: map[string]AgentProject{}, AgentJobs: map[string]AgentJob{}, AgentArtifacts: map[string]AgentArtifact{}, ProgramDefinitions: map[string]ProgramDefinition{}, ProgramInstances: map[string]ProgramInstance{}, AuditEvents: []AuditEvent{}}
 }
 func openStore(dir string) (s *Store, err error) {
 	if e := os.MkdirAll(dir, 0700); e != nil {

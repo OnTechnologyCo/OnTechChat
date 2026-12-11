@@ -568,10 +568,12 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 		}
 		m.updateProgress(q.ID, agentPlanning, turnNo, len(results), planNote)
 		programs := []AgentProgramToolInfo{}
+		var mcpServers []AgentMCPServerInfo
 		var persona *AgentPersonaContext
 		_ = m.app.store.view(func(st *State) error {
 			if currentUser, ok := st.Users[q.OwnerID]; ok {
 				programs = agentProgramCatalog(st, currentUser)
+				mcpServers = agentMCPCatalog(st, currentUser)
 			}
 			curJob := q
 			if saved, ok := st.AgentJobs[q.ID]; ok {
@@ -585,7 +587,7 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 		}
 		turn, planErr := m.app.agentPlanner.Next(ctx, provider, model, q.Effort, AgentPlannerInput{
 			Request: q.RequestText, ProjectName: project.Name, Policy: policy,
-			Conversation: conversation, AIPersona: persona, Files: files, Programs: programs,
+			Conversation: conversation, AIPersona: persona, Files: files, Programs: programs, MCPServers: mcpServers,
 			Results: plannerResults, Turn: turnNo, WorkDir: root,
 		})
 		if (planErr != nil || (len(turn.ToolCalls) == 0 && strings.TrimSpace(turn.Final) == "")) &&
@@ -844,6 +846,11 @@ func formatAgentToolStartNote(call AgentToolCall) string {
 			return "등록 프로그램 실행 중: " + compactSnippet(call.ProgramID, 40)
 		}
 		return "등록 프로그램 실행 중…"
+	case "mcp.list_tools":
+		return "MCP 도구 목록 조회 중: " + compactSnippet(call.Target, 40)
+	case "mcp.call":
+		// Never log call.Content which may contain sensitive tool arguments.
+		return fmt.Sprintf("MCP 도구 실행 중: %s / %s", compactSnippet(call.Target, 32), compactSnippet(call.Action, 40))
 	default:
 		return "도구 실행 중: " + call.Name
 	}
@@ -1026,6 +1033,14 @@ func validateAgentToolCall(call AgentToolCall) error {
 		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
 			return bad("browser.scroll 인자가 올바르지 않습니다.")
 		}
+	case "mcp.list_tools":
+		if strings.TrimSpace(call.Target) == "" || call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || (call.Action != "" && call.Action != "none") || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
+			return bad("mcp.list_tools 인자가 올바르지 않습니다.")
+		}
+	case "mcp.call":
+		if strings.TrimSpace(call.Target) == "" || strings.TrimSpace(call.Action) == "" || call.Path != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
+			return bad("mcp.call 인자가 올바르지 않습니다.")
+		}
 	default:
 		return bad("허용되지 않은 도구입니다.")
 	}
@@ -1087,6 +1102,10 @@ func (m *agentJobManager) executeTool(ctx context.Context, q AgentJob, project A
 		return m.toolBrowserScroll(ctx, q, call)
 	case "browser.screenshot":
 		return m.toolBrowserScreenshot(ctx, q, call)
+	case "mcp.list_tools":
+		return m.toolMCPListTools(ctx, q, call)
+	case "mcp.call":
+		return m.toolMCPCall(ctx, q, call)
 	}
 	root, err := m.app.projectRoot(project)
 	if err != nil {

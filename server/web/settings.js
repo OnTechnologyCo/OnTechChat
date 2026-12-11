@@ -187,6 +187,331 @@ async function showSettings(initialTab = 'general') {
  refreshDefaultModels();if(aiState.default_model_id&&[...defaultModel.options].some(o=>o.value===aiState.default_model_id))defaultModel.value=aiState.default_model_id;
  const aiTestStatus=el('p','settings-session-note','연결 확인 전'),aiTestControls=el('div','settings-controls');aiTestLocal=action('설정 확인',()=>performAITest(false),'secondary');aiTestLive=action('실제 모델 테스트',()=>performAITest(true),'secondary');aiTestControls.append(aiTestLocal,aiTestLive);aiPanel.append(aiTestStatus,aiTestControls);
 
+ const mcpPanel = section('mcp', '커넥터 · MCP', 'GitHub·Notion·웹검색 등 외부 서비스 커넥터와 MCP 서버를 설치·연동하면 온테크 AI가 대화 중 즉시 도구로 사용할 수 있습니다. (서버 재시작 불필요)');
+ const mcpRuntimeBar = el('div', 'mcp-runtime-bar', '런타임 확인 중…');
+ const mcpStatusMsg = el('p', 'settings-session-note', '커넥터를 연결하면 즉시 저장·적용됩니다. AI 채팅창에서 자연어로 요청하면 온테크 AI가 연결된 커넥터 도구를 자동 실행합니다.');
+ const mcpPresetBox = el('div', 'mcp-preset-grid');
+ const mcpListBox = el('div', 'mcp-server-list');
+ const mcpFormWrap = details(mcpPanel, '+ 직접 커넥터 · MCP 추가 (npm 패키지 · 로컬 stdio · 원격 HTTP)');
+ const mcpForm = el('div', 'mcp-custom-form');
+ mcpFormWrap.append(mcpForm);
+
+ const mcpInput = (parent, label, type, value, placeholder = '') => {
+  const l = el('label', '', label), i = el('input');
+  i.type = type; i.value = value ?? ''; i.placeholder = placeholder;
+  l.append(i); parent.append(l); return i;
+ };
+ const mcpArea = (parent, label, placeholder = '') => {
+  const l = el('label', '', label), t = el('textarea');
+  t.rows = 2; t.placeholder = placeholder;
+  l.append(t); parent.append(l); return t;
+ };
+ const parseKVLines = (text, sep = '=') => {
+  const out = {};
+  for (const raw of (text || '').split(/\r?\n/)) {
+   const line = raw.trim();
+   if (!line) continue;
+   const idx = line.indexOf(sep);
+   if (idx <= 0) continue;
+   const k = line.slice(0, idx).trim(), v = line.slice(idx + 1).trim();
+   if (k) out[k] = v;
+  }
+  return out;
+ };
+
+ const mcpNameIn = mcpInput(mcpForm, 'MCP 이름', 'text', '', '예: 지식 메모리 MCP, 사내 API MCP');
+ const mcpIdIn = mcpInput(mcpForm, '고유 ID (비우면 자동 생성)', 'text', '', '예: memory, github-mcp');
+ const mcpDescIn = mcpInput(mcpForm, '설명 (선택)', 'text', '', 'AI가 이 MCP를 언제 쓰면 좋은지 한 줄 설명');
+ const mcpRowSel = el('div', 'settings-grid');
+ const mcpTrLabel = el('label', '', '연결 방식'), mcpTrSel = el('select');
+ option(mcpTrSel, 'stdio', 'stdio (npm 패키지 설치 · 로컬 실행)');
+ option(mcpTrSel, 'http', 'http (Streamable HTTP JSON-RPC URL)');
+ mcpTrLabel.append(mcpTrSel);
+ const mcpScopeLabel = el('label', '', '사용 권한'), mcpScopeSel = el('select');
+ option(mcpScopeSel, 'admin_only', '관리자 전용 (권장)');
+ option(mcpScopeSel, 'all_users', '전체 사용자 허용');
+ mcpScopeLabel.append(mcpScopeSel);
+ mcpRowSel.append(mcpTrLabel, mcpScopeLabel);
+ mcpForm.append(mcpRowSel);
+
+ const mcpStdioFields = el('div', 'mcp-transport-group');
+ const mcpPkgIn = mcpInput(mcpStdioFields, 'npm 패키지 자동 설치 (선택 · 입력 시 node로 자동 설정)', 'text', '', '예: @modelcontextprotocol/server-memory');
+ const mcpCmdIn = mcpInput(mcpStdioFields, '직접 실행 명령 (npm 미사용 시)', 'text', '', '예: node, python, uvx 또는 절대 경로');
+ const mcpArgsIn = mcpArea(mcpStdioFields, '실행 인자 (줄바꿈으로 구분)', '예: D:\\SharedDocs');
+ const mcpEnvIn = mcpArea(mcpStdioFields, '일반 환경변수 (KEY=VALUE, 줄바꿈 구분)', 'NODE_ENV=production');
+ const mcpSecEnvIn = mcpArea(mcpStdioFields, '비밀 환경변수 (KEY=VALUE · 암호화 저장, API 토큰 등)', 'GITHUB_PERSONAL_ACCESS_TOKEN=ghp_...');
+ mcpForm.append(mcpStdioFields);
+
+ const mcpHttpFields = el('div', 'mcp-transport-group');
+ const mcpUrlIn = mcpInput(mcpHttpFields, 'HTTP MCP 엔드포인트 URL', 'url', '', 'https://example.com/mcp 또는 http://127.0.0.1:8080/mcp');
+ const mcpHdrIn = mcpArea(mcpHttpFields, '일반 HTTP 헤더 (Name: value, 줄바꿈 구분)', 'X-Client: OnTechChat');
+ const mcpSecHdrIn = mcpArea(mcpHttpFields, '비밀 HTTP 헤더 (Name: value · 암호화 저장)', 'Authorization: Bearer ...');
+ mcpForm.append(mcpHttpFields);
+
+ const mcpTimeoutIn = mcpInput(mcpForm, '호출 타임아웃 (초 · 5~300)', 'number', '45', '45');
+ const syncMCPTransport = () => {
+  const isHTTP = mcpTrSel.value === 'http';
+  mcpStdioFields.hidden = isHTTP;
+  mcpHttpFields.hidden = !isHTTP;
+ };
+ mcpTrSel.addEventListener('change', syncMCPTransport);
+ syncMCPTransport();
+
+ const setMCPStatus = (text, isErr = false) => {
+  mcpStatusMsg.textContent = text;
+  mcpStatusMsg.classList.toggle('error', isErr);
+ };
+
+ const mcpAddBtn = action('MCP 설치 · 연동 추가', async () => {
+  const transport = mcpTrSel.value;
+  const name = mcpNameIn.value.trim() || mcpPkgIn.value.trim();
+  if (!name) { setMCPStatus('MCP 이름을 입력하세요.', true); return; }
+  const payload = {
+   id: mcpIdIn.value.trim(),
+   name,
+   description: mcpDescIn.value.trim(),
+   enabled: true,
+   transport,
+   access_scope: mcpScopeSel.value,
+   timeout_seconds: Number(mcpTimeoutIn.value) || 45,
+   test_now: true
+  };
+  if (transport === 'stdio') {
+   payload.package_name = mcpPkgIn.value.trim();
+   payload.command = mcpCmdIn.value.trim();
+   payload.args = (mcpArgsIn.value || '').split(/\r?\n/).map(v => v.trim()).filter(Boolean);
+   payload.env = parseKVLines(mcpEnvIn.value, '=');
+   payload.secret_env = parseKVLines(mcpSecEnvIn.value, '=');
+   payload.install_now = !!payload.package_name;
+  } else {
+   payload.url = mcpUrlIn.value.trim();
+   payload.headers = parseKVLines(mcpHdrIn.value, ':');
+   payload.secret_headers = parseKVLines(mcpSecHdrIn.value, ':');
+  }
+  mcpAddBtn.disabled = true;
+  setMCPStatus(payload.install_now ? 'npm 패키지를 설치하고 MCP 연결을 테스트하고 있습니다 (최대 1~2분 소요)…' : 'MCP 서버를 등록하고 연결을 테스트하고 있습니다…');
+  try {
+   const res = await api('/mcp/servers', 'POST', payload);
+   mcpNameIn.value = ''; mcpIdIn.value = ''; mcpDescIn.value = ''; mcpPkgIn.value = ''; mcpCmdIn.value = '';
+   mcpArgsIn.value = ''; mcpEnvIn.value = ''; mcpSecEnvIn.value = ''; mcpUrlIn.value = ''; mcpHdrIn.value = ''; mcpSecHdrIn.value = '';
+   mcpFormWrap.open = false;
+   setMCPStatus('MCP 추가 완료: ' + res.server.name + (res.server.last_test_message ? ' · ' + res.server.last_test_message : ''));
+   await refreshMCPPanel();
+  } catch (e) {
+   setMCPStatus(e.message, true);
+  } finally {
+   mcpAddBtn.disabled = false;
+  }
+ }, 'primary');
+ mcpForm.append(mcpAddBtn);
+
+ function renderMCPRuntimes(rt) {
+  mcpRuntimeBar.replaceChildren();
+  for (const [key, label] of [['node', 'Node.js'], ['npm', 'npm'], ['python', 'Python'], ['uvx', 'uvx']]) {
+   const info = rt?.[key];
+   const chip = el('span', 'mcp-runtime-chip ' + (info?.available ? 'ok' : 'missing'), (info?.available ? '✓ ' : '✕ ') + label);
+   if (info?.path) chip.title = info.path;
+   mcpRuntimeBar.append(chip);
+  }
+ }
+
+ async function refreshMCPPanel() {
+  try {
+   const [presetsRes, listRes] = await Promise.all([api('/mcp/presets'), api('/mcp/servers')]);
+   renderMCPRuntimes(listRes.runtimes || presetsRes.runtimes);
+   const existingIDs = new Set((listRes.servers || []).map(x => x.id));
+
+   mcpPresetBox.replaceChildren();
+   for (const preset of presetsRes.presets || []) {
+    const card = el('div', 'mcp-preset-card');
+    const titleLine = (preset.icon ? preset.icon + ' ' : '') + preset.name;
+    card.append(el('strong', '', titleLine), el('small', '', preset.description));
+    const meta = el('div', 'mcp-preset-meta', preset.package_name || preset.url || preset.transport.toUpperCase());
+    const installed = preset.transport !== 'http' && existingIDs.has(preset.id);
+    const btnLabel = preset.transport === 'http' ? 'URL 직접 연결' : (installed ? '연결됨' : (preset.needs_secret_key ? '토큰 입력 후 연결' : '원클릭 설치 · 연결'));
+    const btn = action(btnLabel, async () => {
+     if (preset.transport === 'http') {
+      mcpFormWrap.open = true;
+      mcpNameIn.value = preset.name;
+      mcpIdIn.value = '';
+      mcpDescIn.value = preset.description;
+      mcpTrSel.value = 'http';
+      mcpScopeSel.value = preset.access_scope || 'admin_only';
+      mcpUrlIn.value = preset.url || '';
+      syncMCPTransport();
+      mcpUrlIn.focus();
+      return;
+     }
+     let extraArgs = [];
+     let secretEnv = {};
+     if (preset.needs_arg) {
+      const ans = prompt(preset.name + '\n\n' + preset.needs_arg + '을(를) 입력하세요:');
+      if (!ans || !ans.trim()) return;
+      extraArgs = [ans.trim()];
+     }
+     if (preset.needs_secret_key) {
+      const token = prompt(preset.name + '\n\n암호화 저장할 ' + (preset.needs_secret_label || preset.needs_secret_key) + '을(를) 입력하세요:');
+      if (!token || !token.trim()) return;
+      secretEnv[preset.needs_secret_key] = token.trim();
+     }
+     btn.disabled = true;
+     setMCPStatus(`「${preset.name}」 커넥터를 설치하고 도구를 확인하고 있습니다…`);
+     try {
+      const res = await api('/mcp/servers', 'POST', {
+       id: preset.id,
+       name: preset.name,
+       description: preset.description,
+       enabled: true,
+       transport: preset.transport,
+       package_name: preset.package_name,
+       args: extraArgs,
+       secret_env: secretEnv,
+       access_scope: preset.access_scope || 'admin_only',
+       timeout_seconds: 45,
+       install_now: true,
+       test_now: true
+      });
+      setMCPStatus('커넥터 연결 완료: ' + res.server.name + (res.server.last_test_message ? ' · ' + res.server.last_test_message : ''));
+      await refreshMCPPanel();
+     } catch (e) {
+      setMCPStatus(e.message, true);
+     } finally {
+      btn.disabled = false;
+     }
+    }, preset.transport === 'http' || installed ? 'secondary' : 'primary');
+    if (installed) btn.disabled = true;
+    card.append(meta, btn);
+    mcpPresetBox.append(card);
+   }
+
+   mcpListBox.replaceChildren();
+   const servers = listRes.servers || [];
+   if (!servers.length) {
+    mcpListBox.append(el('p', 'subtle', '아직 연동된 MCP 서버가 없습니다. 위 추천 프리셋을 원클릭 설치하거나 직접 추가해 보세요.'));
+    return;
+   }
+   for (const srv of servers) {
+    const card = el('section', 'settings-ai-card mcp-server-card' + (srv.enabled ? ' is-enabled' : ''));
+    const head = el('div', 'mcp-card-head');
+    const toggleWrap = el('label', 'mcp-card-toggle');
+    const chk = el('input'); chk.type = 'checkbox'; chk.checked = !!srv.enabled;
+    chk.addEventListener('change', async () => {
+     chk.disabled = true;
+     try {
+      await api('/mcp/servers/' + encodeURIComponent(srv.id), 'PATCH', { enabled: chk.checked, description: srv.description });
+      await refreshMCPPanel();
+     } catch (e) { setMCPStatus(e.message, true); chk.checked = !chk.checked; }
+     finally { chk.disabled = false; }
+    });
+    const titleBox = el('div', 'settings-ai-card-title');
+    titleBox.append(el('strong', '', srv.name + ' (' + srv.id + ')'));
+    if (srv.description) titleBox.append(el('span', 'subtle', srv.description));
+    toggleWrap.append(chk, titleBox);
+
+    const badges = el('div', 'mcp-badges');
+    badges.append(
+     el('span', 'settings-ai-pill', (srv.transport || 'stdio').toUpperCase()),
+     el('span', 'settings-ai-pill', srv.access_scope === 'all_users' ? '전체 사용자' : '관리자 전용'),
+     el('span', 'settings-ai-pill', '도구 ' + (srv.tool_count || 0) + '개')
+    );
+    head.append(toggleWrap, badges);
+    card.append(head);
+
+    const detailLine = srv.transport === 'http'
+     ? 'URL: ' + (srv.url || '')
+     : (srv.package_name ? '패키지: ' + srv.package_name + (srv.installed ? ' (설치됨)' : ' (미설치)') : '명령: ' + srv.command + (srv.args?.length ? ' ' + srv.args.join(' ') : ''));
+    const secretInfo = [...(srv.secret_env_keys || []), ...(srv.secret_header_keys || [])];
+    const metaText = detailLine + (secretInfo.length ? ' · 암호화 비밀: ' + secretInfo.join(', ') : '');
+    card.append(el('p', 'mcp-meta-line', metaText));
+    if (srv.last_test_message) {
+     card.append(el('p', 'mcp-test-line ' + (srv.last_test_ok ? 'ok' : 'fail'), (srv.last_test_ok ? '✓ ' : '⚠ ') + srv.last_test_message));
+    }
+    if (Array.isArray(srv.tools) && srv.tools.length) {
+     const td = el('details', 'mcp-tools-details');
+     td.append(el('summary', '', `사용 가능한 MCP 도구 (${srv.tools.length}개)`));
+     const ul = el('ul', 'mcp-tools-ul');
+     for (const t of srv.tools) {
+      const li = el('li');
+      li.append(el('code', '', t.name));
+      if (t.description) li.append(document.createTextNode(' — ' + t.description));
+      ul.append(li);
+     }
+     td.append(ul);
+     card.append(td);
+    }
+
+    const actions = el('div', 'mcp-card-actions');
+    const testBtn = action('연결 테스트', async () => {
+     testBtn.disabled = true;
+     setMCPStatus(`「${srv.name}」 MCP 연결 및 도구 목록을 확인하는 중…`);
+     try {
+      const res = await api('/mcp/servers/' + encodeURIComponent(srv.id) + '/test', 'POST', {});
+      setMCPStatus(`${srv.name}: ${res.message}`, !res.ok);
+      await refreshMCPPanel();
+     } catch (e) { setMCPStatus(e.message, true); }
+     finally { testBtn.disabled = false; }
+    }, 'secondary');
+    actions.append(testBtn);
+    if (srv.transport === 'stdio' && srv.package_name) {
+     const instBtn = action(srv.installed ? '패키지 업데이트' : '패키지 설치', async () => {
+      instBtn.disabled = true;
+      setMCPStatus(`「${srv.name}」 npm 패키지를 설치/업데이트하는 중…`);
+      try {
+       const res = await api('/mcp/servers/' + encodeURIComponent(srv.id) + '/install', 'POST', {});
+       setMCPStatus(`${srv.name}: ${res.server?.last_test_message || '설치 완료'}`);
+       await refreshMCPPanel();
+      } catch (e) { setMCPStatus(e.message, true); }
+      finally { instBtn.disabled = false; }
+     }, 'secondary');
+     actions.append(instBtn);
+    }
+    const scopeBtn = action(srv.access_scope === 'all_users' ? '관리자 전용으로 전환' : '전체 사용자 허용', async () => {
+     const nextScope = srv.access_scope === 'all_users' ? 'admin_only' : 'all_users';
+     await api('/mcp/servers/' + encodeURIComponent(srv.id), 'PATCH', { access_scope: nextScope, description: srv.description });
+     setMCPStatus(`${srv.name} 권한을 ${nextScope === 'all_users' ? '전체 사용자 허용' : '관리자 전용'}으로 변경했습니다.`);
+     await refreshMCPPanel();
+    }, 'secondary');
+    const secretBtn = action('비밀 키 설정', async () => {
+     const isHTTP = srv.transport === 'http';
+     const sample = isHTTP ? 'Authorization: Bearer ...' : 'API_TOKEN=값';
+     const raw = prompt(`「${srv.name}」 암호화 비밀 ${isHTTP ? 'HTTP 헤더' : '환경변수'} 설정\n형식: ${sample}`);
+     if (!raw || !raw.trim()) return;
+     const sep = isHTTP ? ':' : '=';
+     const parsed = parseKVLines(raw, sep);
+     if (!Object.keys(parsed).length) { setMCPStatus(`올바른 형식(${sample})으로 입력하세요.`, true); return; }
+     const patch = { description: srv.description };
+     if (isHTTP) patch.secret_headers = parsed;
+     else patch.secret_env = parsed;
+     await api('/mcp/servers/' + encodeURIComponent(srv.id), 'PATCH', patch);
+     setMCPStatus(`${srv.name} 비밀 키를 암호화 저장했습니다. 「연결 테스트」로 확인하세요.`);
+     await refreshMCPPanel();
+    }, 'secondary');
+    const delBtn = action('삭제', async () => {
+     if (!confirm(`「${srv.name}」 커넥터 연동과 설치된 패키지를 삭제할까요?`)) return;
+     await api('/mcp/servers/' + encodeURIComponent(srv.id), 'DELETE');
+     setMCPStatus(`「${srv.name}」 커넥터를 삭제했습니다.`);
+     await refreshMCPPanel();
+    }, 'text-button danger');
+    actions.append(secretBtn, scopeBtn, delBtn);
+    card.append(actions);
+    mcpListBox.append(card);
+   }
+  } catch (e) {
+   setMCPStatus('MCP 목록을 불러오지 못했습니다: ' + e.message, true);
+  }
+ }
+
+ mcpPanel.append(
+  mcpRuntimeBar,
+  mcpStatusMsg,
+  el('p', 'selection-note', '추천 커넥터 · MCP 원클릭 설치'),
+  mcpPresetBox,
+  mcpFormWrap,
+  el('p', 'selection-note', '연결된 커넥터 · MCP 목록'),
+  mcpListBox
+ );
+ refreshMCPPanel();
+
  const mail = section('mail', '네이버 메일', '제목 필터 → 수신 사용자 선택 → 저장 후 적용 → 메일 수집 테스트');
  check(mail, 'mail-enabled', '조건 일치 메일 자동 전달 켜기', s.mail.enabled, '체크 후 저장 후 적용해야 백그라운드 수집이 시작됩니다.');
  const mailGrid=el('div','settings-grid');mail.append(mailGrid);
