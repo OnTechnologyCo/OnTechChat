@@ -21,6 +21,8 @@ a:hover{text-decoration:underline}
 .text-button{padding:6px 10px;background:transparent;color:var(--muted);font-size:12px;font-weight:550}
 .text-button:hover{background:#f1f5f9;color:var(--ink)}
 .danger{color:var(--red)}
+.danger-solid{background:linear-gradient(135deg,#dc2626 0%,#ef4444 100%);color:var(--white);font-weight:650;box-shadow:0 2px 8px rgba(220,38,38,.22)}
+.danger-solid:hover{background:linear-gradient(135deg,#b91c1c 0%,#dc2626 100%);box-shadow:0 4px 14px rgba(220,38,38,.3)}
 .wide{width:100%}
 .subtle,.footnote{color:var(--muted)}
 .footnote{font-size:12px;line-height:1.75;margin:20px 0 0}

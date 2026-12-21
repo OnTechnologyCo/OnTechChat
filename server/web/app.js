@@ -67,7 +67,7 @@ $('logout-button').addEventListener('click',async()=>{try{await api('/logout','P
 $('devices-button').addEventListener('click',()=>showDevices().catch(e=>toast(e.message)));
 async function showDevices() { const devices=await api('/devices'),body=dialog('등록 기기');body.append(el('p','dialog-note','FCM을 연결한 Android 앱이 이 목록에 표시됩니다. 현재 웹 화면에는 FCM 푸시가 발송되지 않습니다.'));if(!devices.length)body.append(el('p','subtle','등록된 푸시 수신 기기가 없습니다.'));for(const d of devices){const row=el('div','user-row');row.append(el('b','',d.name||d.id),el('small','',dateText(d.updated_at)),action('등록 해제',async()=>{await api(`/devices/${d.id}`,'DELETE');await showDevices();}));body.append(row);} }
 $('admin-button').addEventListener('click',()=>showAdminV113().catch(e=>toast(e.message)));
-async function showAdmin() { const [status,users]=await Promise.all([api('/status'),api('/users')]);const body=dialog('서버 관리'),grid=el('div','status-grid');body.append(action('사용자 추가',showCreateUser,'primary wide'));for(const [label,value]of [['사용자',status.users],['채팅방',status.rooms],['메시지',status.messages],['첨부파일',byteText(status.file_bytes)],['메일 수집',status.mail_enabled?'사용':'미설정'],['FCM 발송',status.fcm_enabled?'사용':'미설정']]){const c=el('div','status-cell');c.append(el('span','',label),el('b','',String(value)));grid.append(c);}body.append(grid,el('p','dialog-note',`메일: ${status.mail_state}\nFCM: ${status.fcm_state}\n발송 대기 ${status.push_pending} / 요청 성공 ${status.push_sent_requests} / 실패 ${status.push_failed}\n푸시 요청 성공은 휴대전화 수신·읽음 확인과 다릅니다.`));for(const u of users){const row=el('div','user-row');row.append(el('b','',u.username+(u.role==='admin'?' · 관리자':'')),el('small','',u.disabled?'사용 중지':'사용 중'));if(u.id!==currentUser.id&&u.role!=='admin'){row.append(action(u.disabled?'사용 허용':'사용 중지',async()=>{await api(`/users/${u.id}`,'PATCH',{disabled:!u.disabled});await showAdmin();}));row.append(action('암호 재설정',async()=>{showResetUserPassword(u);}));}body.append(row);}const add=action('사용자 추가',()=>showCreateUser(),'primary');const actions=el('div','row-actions');actions.append(action('설정 수정',async()=>{$('dialog').close();await showSettings();},'secondary'),add);body.append(actions,el('p','footnote','설정 수정에서 메일·알림을 변경할 수 있습니다. 기존 비밀번호·발송 키 내용은 표시하지 않습니다.')); }
+async function showAdmin() { return showAdminV113(); }
 function showCreateUser() {
  const body=dialog('사용자 추가'),form=el('form');form.id='create-user-form';form.noValidate=true;
  const [ul,username]=field('아이디');username.maxLength=40;username.autocomplete='off';username.autocapitalize='none';username.spellcheck=false;username.placeholder='나도윤 또는 member01';
@@ -116,12 +116,37 @@ async function showAdminV113() {
    row.append(action('암호 재설정',()=>showResetUserPassword(u)));
    
    if(superadmin)row.append(action('역할 변경',()=>showRoleChangeV113(u),'text-button'));
+   if(superadmin)row.append(action('삭제',()=>showDeleteUser(u),'text-button danger'));
   }
   body.append(row);
  }
  const actions=el('div','row-actions');
  if(superadmin)actions.append(action('서버 설정',async()=>{$('dialog').close();await showSettings();},'secondary'));
- body.append(actions,el('p','footnote',superadmin?'역할과 AI 연결 정보는 최고관리자만 변경합니다. AI 작업공간은 사용자별로 자동 생성됩니다.':'명시적으로 위임된 일반 사용자만 관리할 수 있습니다.'));
+ body.append(actions,el('p','footnote',superadmin?'역할 변경·사용자 삭제와 AI 연결 정보는 최고관리자만 처리합니다. AI 작업공간은 사용자별로 자동 생성됩니다.':'명시적으로 위임된 일반 사용자만 관리할 수 있습니다.'));
+}
+function showDeleteUser(user){
+ const body=dialog(user.username+' · 사용자 삭제'),form=el('form');form.noValidate=true;
+ const [pwLabel,password]=field('현재 최고관리자 비밀번호','password');password.autocomplete='current-password';
+ const submit=el('button','danger-solid wide','사용자 영구 삭제');submit.type='submit';
+ form.append(pwLabel);addFormError(form);form.append(submit);
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(!password.value){formError(form,'현재 최고관리자 비밀번호를 입력하세요.');password.focus();return;}
+  if(!confirm(`「${user.username}」 계정을 영구 삭제할까요?\n\n이 작업은 되돌릴 수 없습니다.`))return;
+  submit.disabled=true;submit.textContent='삭제 중…';
+  try{
+   await api('/users/'+user.id,'DELETE',{current_password:password.value});
+   password.value='';
+   await showAdminV113();
+   toast(`사용자 「${user.username}」을(를) 삭제했습니다.`);
+  }catch(err){formError(form,err.message);}
+  finally{submit.disabled=false;submit.textContent='사용자 영구 삭제';}
+ });
+ body.append(
+  el('p','dialog-note',`「${user.username}」 계정의 로그인 세션, 등록 기기, 개인 인증함, AI 대화·예약 작업, 위치 기록 및 권한이 영구 삭제되며 복구할 수 없습니다.\n\n다른 사용자와 함께한 1:1·그룹 대화의 기존 메시지는 상대방 화면에 유지되며, 그룹 방장이었다면 다른 참여자에게 자동 승계됩니다.`),
+  form,
+  action('사용자 목록으로 돌아가기',showAdminV113,'text-button')
+ );
 }
 function showRoleChangeV113(user){
  const body=dialog(user.username+' · 역할 변경'),form=el('form');form.noValidate=true;

@@ -123,8 +123,11 @@ func (a *App) members(w http.ResponseWriter, r *http.Request, u User) {
 			return forbidden()
 		}
 		for id, last := range room.Members {
-			v := st.Users[id]
-			out = append(out, map[string]any{"id": id, "username": v.Username, "last_read_id": last, "owner": id == room.OwnerID, "disabled": v.Disabled})
+			if v, ok := st.Users[id]; ok {
+				out = append(out, map[string]any{"id": id, "username": v.Username, "last_read_id": last, "owner": id == room.OwnerID, "disabled": v.Disabled})
+			} else {
+				out = append(out, map[string]any{"id": id, "username": "삭제된 사용자", "last_read_id": last, "owner": id == room.OwnerID, "disabled": true, "deleted": true})
+			}
 		}
 		return nil
 	})
@@ -259,14 +262,20 @@ func messageView(m Message, st *State) map[string]any {
 		m.Kind = "expired"
 	}
 	out := map[string]any{"id": m.ID, "room_id": m.RoomID, "user_id": m.UserID, "username": m.Username, "kind": m.Kind, "text": m.Text, "created_at": m.Created, "expires_at": m.Expires}
-	out["display_name"] = displayName(st.Users[m.UserID])
+	if sender, ok := st.Users[m.UserID]; ok {
+		out["display_name"] = displayName(sender)
+	} else if m.Username != "" {
+		out["display_name"] = m.Username + " (삭제됨)"
+	} else {
+		out["display_name"] = "삭제된 사용자"
+	}
 	if room, ok := st.Rooms[m.RoomID]; ok && room.Kind == "ai" && m.UserID == "" {
 		out["display_name"] = "AI"
 		out["username"] = "AI"
 		out["ai"] = map[string]any{"request_id": m.AIRequestID, "model_id": m.AIModelID, "effort": m.AIEffort, "observed_model": m.AIObservedModel}
 		n := 0
 		for id, read := range room.Members {
-			if !st.Users[id].Disabled && read < m.ID {
+			if mv, ok := st.Users[id]; ok && !mv.Disabled && read < m.ID {
 				n++
 			}
 		}
@@ -275,8 +284,10 @@ func messageView(m Message, st *State) map[string]any {
 	if room, ok := st.Rooms[m.RoomID]; ok && room.Kind != "auth" && m.UserID != "" {
 		n := 0
 		for id, read := range room.Members {
-			if id != m.UserID && !st.Users[id].Disabled && read < m.ID {
-				n++
+			if id != m.UserID {
+				if mv, ok := st.Users[id]; ok && !mv.Disabled && read < m.ID {
+					n++
+				}
 			}
 		}
 		out["unread_count"] = n

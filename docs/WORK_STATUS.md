@@ -1,3 +1,15 @@
+# 완료 — 2026-12-22 최고관리자 사용자 삭제 기능 추가 (`DELETE /api/users/{id}`) (v1.15.75)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.75` / 트레이 `1.15.75` / Android `1.8.15` (`versionCode 195`, APK 변경 없음).
+- **변경 내용** (`server/auth.go`, `server/app.go`, `server/chat.go`, `server/messenger.go`, `server/auth_delete_test.go`, `server/web/app.js`, `server/web/settings.js`, `server/web/style.css`, `server/web/index.html`):
+  - **최고관리자 전용 사용자 영구 삭제 API (`DELETE /api/users/{id}`)**: 최고관리자(`superadmin`) 비밀번호 재확인 필수, 본인 계정 및 마지막 활성 최고관리자 삭제 차단, 일반/위임 관리자 접근 차단, `user.delete` 감사 로그 기록.
+  - **연관 개인 데이터 및 파일 완전 정리**: 대상 사용자의 세션·등록 기기·개인 인증함(`auth`)·개인 AI 대화방(`ai`)과 첨부파일(`DataDir/files`)·프로필 미디어(`DataDir/avatars`)·AI 요청/예약 작업/에이전트 작업·프로젝트·권한(`AccessGrants`)·위치 기록/요청·타 사용자 즐겨찾기/핀을 일괄 정리하고 실행 중인 AI/에이전트 작업을 즉시 취소.
+  - **공유 대화 안전 보존**: 1:1(`direct`) 및 그룹(`chat`) 대화방의 기존 기록은 남은 참여자 화면에 유지(그룹 방장이 삭제된 경우 남은 참여자에게 자동 승계, 참여자 0명인 방은 정리). 삭제된 상대방/발신자는 `삭제된 사용자` / `(삭제됨)`으로 표시하고 `can_send=false` 및 읽지 않음 카운트(`unread_count`) 제외 처리.
+  - **사용자 관리 UI (`showAdminV113`, `showDeleteUser`)**: 최고관리자 화면 각 사용자 행에 **「삭제」** 버튼과 영구 삭제 범위 안내·비밀번호 재입력·확인 창 추가. 서버 설정 내 「사용자 관리 · 추가」 버튼도 최신 관리 화면(`showAdminV113`)으로 통일.
+- **검증 및 배포 파일** (운영 서버 `v1.15.75` 업데이트 후 실제 사용자 관리 화면에서 테스트 계정 삭제·로그인 차단·공유 대화 표시 확인 필요):
+  - `node --check server/web/app.js`·`settings.js`, `go test . -run "TestDeleteUser" -v` (`TestDeleteUserAuthorizationCascadeAndProtection`, `2.600s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 31개, Inno Setup `1.15.75` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.75-x64.exe`: SHA256 `5553f65eebf1978f342f116e1dd1bf2e8d916eb53a8527e7bbefe53fd7edd0d2`.
+
 # 완료 — 2026-12-12 MCP OAuth 동적 등록 `Supported callback required` 해결 (스마트 HTTPS·로컬 콜백 자동 폴백·수동 완료 API) (v1.15.74)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.74` / 트레이 `1.15.74` / Android `1.8.15` (`versionCode 195`, APK 변경 없음).

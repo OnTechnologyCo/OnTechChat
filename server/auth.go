@@ -3,6 +3,9 @@ package server
 import (
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -370,4 +373,277 @@ func (a *App) changeUserRole(w http.ResponseWriter, r *http.Request, u User) {
 	a.directoryChanged()
 	a.hub.publish([]string{id}, "")
 	respond(w, 200, map[string]bool{"ok": true, "login_required": true})
+}
+
+func (a *App) deleteUser(w http.ResponseWriter, r *http.Request, u User) {
+	if !isSuperadmin(u) {
+		fail(w, forbidden())
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		fail(w, bad("삭제할 사용자를 지정하세요."))
+		return
+	}
+	if id == u.ID {
+		fail(w, bad("자신의 계정은 삭제할 수 없습니다."))
+		return
+	}
+	var in struct {
+		CurrentPassword string `json:"current_password"`
+	}
+	if e := decode(w, r, &in); e != nil {
+		fail(w, e)
+		return
+	}
+	if !passwordMatches(in.CurrentPassword, u.Hash) {
+		fail(w, apiError{401, "현재 최고관리자 비밀번호를 확인하세요."})
+		return
+	}
+
+	a.uploadMu.Lock()
+	defer a.uploadMu.Unlock()
+
+	var (
+		deletedUsername string
+		avatarMediaID   string
+		fileIDs         []string
+		aiIDs           []string
+		agentIDs        []string
+		affectedRooms   []string
+	)
+	err := a.store.update(func(st *State) error {
+		actor, ok := st.Users[u.ID]
+		if !ok || actor.Disabled || !isSuperadmin(actor) || actor.Hash != u.Hash {
+			return forbidden()
+		}
+		target, ok := st.Users[id]
+		if !ok {
+			return notfound()
+		}
+		if target.Role == roleSuperadmin && !target.Disabled && countEnabledSuperadmins(st, target.ID) == 0 {
+			return bad("마지막 최고관리자는 삭제할 수 없습니다.")
+		}
+		deletedUsername = target.Username
+		avatarMediaID = target.AvatarMediaID
+
+		// Remove user first so surviving-member checks below accurately exclude target.
+		delete(st.Users, id)
+		delete(st.AIDefaultRooms, id)
+		delete(st.LocationHistory, id)
+
+		// Revoke all sessions and devices for deleted user.
+		for h, se := range st.Sessions {
+			if se.UserID == id {
+				delete(st.Sessions, h)
+			}
+		}
+		for k, d := range st.Devices {
+			if d.UserID == id {
+				delete(st.Devices, k)
+			}
+		}
+		for k, lr := range st.LocationRequests {
+			if lr.RequesterID == id || lr.TargetID == id {
+				delete(st.LocationRequests, k)
+			}
+		}
+		for k, s := range st.AISchedules {
+			if s.OwnerID == id {
+				delete(st.AISchedules, k)
+			}
+		}
+
+		// Classify rooms: remove personal rooms (auth/ai) and empty rooms; transfer group ownership.
+		deletedRooms := map[string]bool{}
+		for roomID, room := range st.Rooms {
+			switch room.Kind {
+			case "auth", "ai":
+				if room.OwnerID == id {
+					deletedRooms[roomID] = true
+					delete(st.Rooms, roomID)
+					continue
+				}
+			case "chat":
+				if _, isMem := room.Members[id]; isMem || room.OwnerID == id {
+					delete(room.Members, id)
+					delete(room.HiddenFor, id)
+					delete(room.ClearedThrough, id)
+					delete(room.AutoHelp, id)
+					if len(room.Members) == 0 {
+						deletedRooms[roomID] = true
+						delete(st.Rooms, roomID)
+						continue
+					}
+					if room.OwnerID == id {
+						enabled := []User{}
+						fallback := []User{}
+						for memberID := range room.Members {
+							if mv, exists := st.Users[memberID]; exists {
+								fallback = append(fallback, mv)
+								if !mv.Disabled {
+									enabled = append(enabled, mv)
+								}
+							}
+						}
+						pick := enabled
+						if len(pick) == 0 {
+							pick = fallback
+						}
+						if len(pick) > 0 {
+							sort.Slice(pick, func(i, j int) bool { return pick[i].Username < pick[j].Username })
+							room.OwnerID = pick[0].ID
+						} else {
+							deletedRooms[roomID] = true
+							delete(st.Rooms, roomID)
+							continue
+						}
+					}
+					st.Rooms[roomID] = room
+					affectedRooms = append(affectedRooms, roomID)
+				}
+			case "direct":
+				if _, isMem := room.Members[id]; isMem {
+					hasSurvivor := false
+					for memberID := range room.Members {
+						if memberID != id {
+							if _, exists := st.Users[memberID]; exists {
+								hasSurvivor = true
+								break
+							}
+						}
+					}
+					if !hasSurvivor {
+						deletedRooms[roomID] = true
+						delete(st.Rooms, roomID)
+						continue
+					}
+					delete(room.HiddenFor, id)
+					delete(room.ClearedThrough, id)
+					delete(room.AutoHelp, id)
+					st.Rooms[roomID] = room
+					affectedRooms = append(affectedRooms, roomID)
+				}
+			}
+		}
+
+		// Clean messages and files belonging to deleted rooms.
+		if len(deletedRooms) > 0 {
+			kept := make([]Message, 0, len(st.Messages))
+			for _, m := range st.Messages {
+				if !deletedRooms[m.RoomID] {
+					kept = append(kept, m)
+				}
+			}
+			st.Messages = kept
+			for fid, file := range st.Files {
+				if deletedRooms[file.RoomID] {
+					fileIDs = append(fileIDs, fid)
+					delete(st.Files, fid)
+				}
+			}
+		}
+
+		// Clean outbox, AI requests, agent jobs, artifacts, projects, grants, program instances.
+		for k, o := range st.Outbox {
+			if o.UserID == id || deletedRooms[o.RoomID] {
+				delete(st.Outbox, k)
+			}
+		}
+		for k, q := range st.AIRequests {
+			if q.OwnerID == id || deletedRooms[q.RoomID] {
+				aiIDs = append(aiIDs, k)
+				delete(st.AIRequests, k)
+			}
+		}
+		for k, s := range st.AISchedules {
+			if deletedRooms[s.RoomID] {
+				delete(st.AISchedules, k)
+			}
+		}
+		deletedJobs := map[string]bool{}
+		for k, q := range st.AgentJobs {
+			if q.OwnerID == id || deletedRooms[q.RoomID] {
+				agentIDs = append(agentIDs, k)
+				deletedJobs[k] = true
+				delete(st.AgentJobs, k)
+			}
+		}
+		for k, art := range st.AgentArtifacts {
+			if art.OwnerID == id || deletedJobs[art.JobID] {
+				delete(st.AgentArtifacts, k)
+			}
+		}
+		deletedProjects := map[string]bool{}
+		for k, p := range st.AgentProjects {
+			if p.OwnerID == id {
+				deletedProjects[k] = true
+				delete(st.AgentProjects, k)
+			}
+		}
+		for k, g := range st.AccessGrants {
+			if g.SubjectID == id || (g.ResourceType == "user" && g.ResourceID == id) || (g.ResourceType == "project" && deletedProjects[g.ResourceID]) {
+				delete(st.AccessGrants, k)
+			}
+		}
+		for k, pi := range st.ProgramInstances {
+			if pi.OwnerID == id {
+				delete(st.ProgramInstances, k)
+			}
+		}
+
+		// Clean favorites and pinned deleted rooms on remaining users.
+		for uid, other := range st.Users {
+			changed := false
+			if other.Favorites[id] {
+				delete(other.Favorites, id)
+				changed = true
+			}
+			for roomID := range deletedRooms {
+				if other.PinnedRooms[roomID] {
+					delete(other.PinnedRooms, roomID)
+					changed = true
+				}
+			}
+			if changed {
+				st.Users[uid] = other
+			}
+		}
+
+		appendAudit(st, AuditEvent{ActorID: actor.ID, Action: "user.delete", ResourceType: "user", ResourceID: id, Result: "allowed"})
+		return nil
+	})
+	if err != nil {
+		fail(w, err)
+		return
+	}
+
+	for _, fid := range fileIDs {
+		if fileIDPattern.MatchString(fid) {
+			_ = os.Remove(filepath.Join(a.cfg.DataDir, "files", fid))
+		}
+	}
+	if avatarMediaID != "" {
+		a.removeAvatarMediaFile(avatarMediaID)
+	}
+	for _, qid := range aiIDs {
+		if a.aiJobs != nil {
+			a.aiJobs.cancel(qid)
+		}
+	}
+	for _, jid := range agentIDs {
+		if a.agentJobs != nil {
+			a.agentJobs.cancel(jid)
+		}
+	}
+	if a.agentJobs != nil {
+		a.agentJobs.cancelUnauthorized()
+	}
+	a.store.discardOldBackup()
+	a.directoryChanged()
+	a.hub.publish([]string{id}, "")
+	for _, roomID := range affectedRooms {
+		a.changed(roomID)
+	}
+	respond(w, 200, map[string]any{"ok": true, "deleted_user_id": id, "deleted_username": deletedUsername})
 }

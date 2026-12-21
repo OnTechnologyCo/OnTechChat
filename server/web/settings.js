@@ -68,7 +68,7 @@ async function showSettings(initialTab = 'general') {
   toast(r.update_available ? ('새 서버 버전 v' + r.latest_version + ' 확인됨') : '현재 최신 서버 버전입니다.');
  }, 'secondary'));
  general.append(auActions, auStatusEl);
- general.append(action('사용자 관리 · 추가', async () => { closeSettings(); await showAdmin(); }, 'secondary'));
+ general.append(action('사용자 관리 · 추가', async () => { closeSettings(); await showAdminV113(); }, 'secondary'));
  general.append(el('p', 'settings-session-note', '로그인 비밀번호 자체 변경은 「계정」 메뉴에서 합니다. 설정 저장에는 비밀번호를 다시 묻지 않습니다.'));
 
  const aiState=s.ai||{}, aiPanel=section('ai','AI 대화','사용할 AI를 켜고 기본 모델만 고르면 됩니다.');

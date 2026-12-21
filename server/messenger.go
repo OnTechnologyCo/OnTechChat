@@ -483,11 +483,22 @@ func roomSummary(st *State, r Room, u User, m Message, hub *Hub) map[string]any 
 	if r.Kind == "direct" {
 		for id := range r.Members {
 			if id != u.ID {
-				p := st.Users[id]
-				title = displayName(p)
-				pm := publicProfile(p)
-				pm["presence"] = effectivePresence(p, hub != nil && hub.isOnline(p.ID))
-				peer = pm
+				if p, ok := st.Users[id]; ok {
+					title = displayName(p)
+					pm := publicProfile(p)
+					pm["presence"] = effectivePresence(p, hub != nil && hub.isOnline(p.ID))
+					peer = pm
+				} else {
+					title = "삭제된 사용자"
+					peer = map[string]any{
+						"id":           id,
+						"username":     "삭제된 사용자",
+						"display_name": "삭제된 사용자",
+						"disabled":     true,
+						"deleted":      true,
+						"presence":     "offline",
+					}
+				}
 			}
 		}
 	}

@@ -422,6 +422,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/users", auth(a.createUser))
 	mux.HandleFunc("PATCH /api/users/{id}", auth(a.editUser))
 	mux.HandleFunc("PATCH /api/users/{id}/role", auth(a.changeUserRole))
+	mux.HandleFunc("DELETE /api/users/{id}", auth(a.deleteUser))
 	mux.HandleFunc("GET /api/rooms", auth(a.rooms))
 	mux.HandleFunc("DELETE /api/rooms/{room}", auth(a.deleteRoomFromList))
 	mux.HandleFunc("POST /api/rooms", auth(a.createRoom))
