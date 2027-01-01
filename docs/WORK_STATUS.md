@@ -1,3 +1,18 @@
+# 완료 — 2027-01-01 OpenJarvis 오픈소스 분석 기반 AI 에이전트 6대 기능 고도화 (v1.15.76)
+
+- 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.76` / 트레이 `1.15.76` / Android `1.8.15` (`versionCode 195`, APK 변경 없음).
+- **참고 오픈소스**: `open-jarvis/OpenJarvis` (Stanford Scaling Intelligence Lab / Hazy Research)의 실제 소스(`agents/loop_guard.py`, `security/injection_scanner.py`, `memory/service.py`, `tools/memory_manage.py`, `skills/`, `traces/analyzer.py`, `tools/think.py`) 분석 후 OnTechChat 단일 공유 AI·사용자별 격리 아키텍처에 맞게 순수 Go로 이식. 상세: `docs/server/OPENJARVIS-AGENT-UPGRADE.md`.
+- **변경 내용** (`server/agent_openjarvis.go`, `server/agent_skills.go`, `server/agent_traces.go`, `server/agent_openjarvis_test.go`, `server/agent_planner.go`, `server/agent_jobs.go`, `server/ai_persona.go`, `server/store.go`, `server/authorization.go`, `server/auth.go`, `server/app.go`, `server/web/help.js`, `server/web/index.html`):
+  - **LoopGuard (`agentLoopGuard`)**: SHA-256 동일 도구 호출 추적(최대 3회) + 핑퐁 순환(`A-B-A-B` / `A-B-C-A-B-C`) 탐지 + **Warn-before-Block**으로 무한 루프를 안전 차단하되 1차 경고로 전략 전환을 유도.
+  - **프롬프트 인젝션 스캐너 (`scanPromptInjection`)**: 영문·한국어 지시 무시·셸/코드 주입·데이터 유출·탈옥·구분자 주입을 탐지해 장기 기억·스킬 오염을 원천 차단하고, `web.fetch`/`browser.open`/`browser.read`/`mcp.call` 외부 데이터에 `[보안 경고]` 자동 부착.
+  - **구조화 개인 기억 관리 (`memory.manage`) 및 관련도 회상**: `read`/`search`/`add`/`update`/`remove` 도구 추가, 사용자별 기억 상한 `20 → 60` 확대, 키워드 관련도 기반 과거 기억 자동 회상(`selectRelevantUserMemories`, 사용자별 완전 격리).
+  - **재사용 스킬 엔진 (`SKILL.md` · `skill.list`/`load`/`save`/`delete`)**: `DataDir/agent-skills/users/<userID>/`·`shared/`(최고관리자 전용)·작업공간 `.skills/`에서 YAML 프론트매터 스킬을 점진적 공개(Progressive Disclosure) 색인으로 주입하고 요청 시 로드·저장. 사용자 삭제 시 개인 스킬 폴더도 자동 정리. API `GET /api/agent/skills`, `DELETE /api/agent/skills/{scope}/{name}` 추가.
+  - **실행 트레이스 수집·분석 피드백 루프 (`AgentTraces`)**: 비식별 도구 성공률·지연·루프가드·인젝션 200건 링버퍼 저장, 최근 실패율 높은 도구에 대한 `trace_insights` 자동 피드백 및 최고관리자용 `GET /api/agent/traces/summary` 제공.
+  - **구조화 추론 메모 (`agent.think`)**: 부작용 없는 다단계 계획·오류 복구 스크래치패드 도구 추가.
+- **검증 및 배포 파일** (실제 운영 서버 `v1.15.76` 업데이트 후 AI 채팅에서 스킬 저장/로드·개인 기억 수정/삭제·장시간 작업 루프가드 동작 확인 필요):
+  - `node --check server/web/help.js`, `go test . -run "TestOpenJarvis|TestAgentAutoWorkspace|TestDeleteUser" -v` (9/9 통과, `4.438s`), `build.ps1 -Target Server -Validation HTTPSSetup` 통과 (payload 32개, Inno Setup `1.15.76` 검증).
+  - `output/OnTechChat-Server-Setup-v1.15.76-x64.exe`: SHA256 `b1ee2bb7bb566a58ab4ee2bee9b93192e974b03554a8cb92e69e3b8fe5fee878`.
+
 # 완료 — 2026-12-22 최고관리자 사용자 삭제 기능 추가 (`DELETE /api/users/{id}`) (v1.15.75)
 
 - 공식 루트: `D:\OnMakeSrc\OnTechChat`. 서버 `1.15.75` / 트레이 `1.15.75` / Android `1.8.15` (`versionCode 195`, APK 변경 없음).

@@ -626,6 +626,7 @@ func (a *App) deleteUser(w http.ResponseWriter, r *http.Request, u User) {
 	if avatarMediaID != "" {
 		a.removeAvatarMediaFile(avatarMediaID)
 	}
+	a.removeUserAgentSkillsDir(id)
 	for _, qid := range aiIDs {
 		if a.aiJobs != nil {
 			a.aiJobs.cancel(qid)

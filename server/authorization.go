@@ -173,6 +173,10 @@ func ensureAgentStateMaps(st *State) bool {
 		st.MCPServers = map[string]MCPServerConfig{}
 		changed = true
 	}
+	if st.AgentTraces == nil {
+		st.AgentTraces = []AgentTrace{}
+		changed = true
+	}
 	if st.ProgramDefinitions == nil {
 		st.ProgramDefinitions = map[string]ProgramDefinition{}
 		changed = true

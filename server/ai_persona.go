@@ -229,6 +229,9 @@ func sanitizeSharedMemoryNote(text string) string {
 	if containsSensitiveMemoryToken(s) || aiMemoryEmailPattern.MatchString(s) {
 		return ""
 	}
+	if scan := scanPromptInjection(s); scan.Highest >= threatHigh {
+		return ""
+	}
 	return s
 }
 
@@ -238,6 +241,9 @@ func sanitizeUserMemoryNote(text string) string {
 		return ""
 	}
 	if containsSensitiveMemoryToken(s) {
+		return ""
+	}
+	if scan := scanPromptInjection(s); scan.Highest >= threatHigh {
 		return ""
 	}
 	return s
@@ -319,13 +325,7 @@ func buildAgentPersonaSnapshotForJob(st *State, q AgentJob) *AgentPersonaContext
 		ctx.IdentityNotes = append(ctx.IdentityNotes, entry.Text)
 	}
 	if u, ok := st.Users[q.OwnerID]; ok {
-		uStart := 0
-		if len(u.AIMemoryNotes) > 12 {
-			uStart = len(u.AIMemoryNotes) - 12
-		}
-		for _, entry := range u.AIMemoryNotes[uStart:] {
-			ctx.UserMemories = append(ctx.UserMemories, entry.Text)
-		}
+		ctx.UserMemories = selectRelevantUserMemories(u.AIMemoryNotes, q.RequestText, 16)
 	}
 	return ctx
 }
@@ -360,7 +360,7 @@ func applyAIPersonaUpdate(st *State, ownerID string, turn AgentPlannerTurn, medi
 	u, uok := st.Users[ownerID]
 	if uok {
 		if unote := sanitizeUserMemoryNote(turn.AIUserMemory); unote != "" {
-			if updated, added := appendBoundedMemory(u.AIMemoryNotes, unote, 20, ts); added {
+			if updated, added := appendBoundedMemory(u.AIMemoryNotes, unote, maxUserMemoryNotes, ts); added {
 				u.AIMemoryNotes = updated
 				userChanged = true
 			}

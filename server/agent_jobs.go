@@ -552,12 +552,23 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 	var lastTurn AgentPlannerTurn
 	lastFailSig := ""
 	failStreak := 0
+	loopGuard := newAgentLoopGuard()
+	traceRec := newAgentTraceRecorder(q)
+	traceOutcome := "error"
+	lastTurnNo := 0
+	defer func() {
+		traceRec.finish(m.app.store, traceOutcome, lastTurnNo, loopGuard)
+	}()
 	toolBudget := m.app.cfg.AI.ContextMaxBytes
 	if toolBudget < 48<<10 {
 		toolBudget = 48 << 10
 	}
 	for turnNo := 1; ; turnNo++ {
+		lastTurnNo = turnNo
 		if err = m.checkPermission(q); err != nil {
+			if errors.Is(err, context.Canceled) {
+				traceOutcome = "canceled"
+			}
 			m.finishError(q, err)
 			return
 		}
@@ -570,6 +581,7 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 		programs := []AgentProgramToolInfo{}
 		var mcpServers []AgentMCPServerInfo
 		var persona *AgentPersonaContext
+		var traceInsights *AgentTraceInsights
 		_ = m.app.store.view(func(st *State) error {
 			if currentUser, ok := st.Users[q.OwnerID]; ok {
 				programs = agentProgramCatalog(st, currentUser)
@@ -580,14 +592,17 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 				curJob = saved
 			}
 			persona = buildAgentPersonaSnapshotForJob(st, curJob)
+			traceInsights = buildAgentTraceInsights(st)
 			return nil
 		})
+		skills := m.app.buildPlannerSkillIndex(q.OwnerID, root, q.RequestText)
 		if turnNo == 1 && persona != nil && persona.WasBusyDelay {
 			m.updateProgress(q.ID, agentPlanning, turnNo, len(results), "다른 분들의 요청도 함께 처리하느라 조금 바빠요. 순서대로 응답을 준비하고 있습니다.")
 		}
 		turn, planErr := m.app.agentPlanner.Next(ctx, provider, model, q.Effort, AgentPlannerInput{
 			Request: q.RequestText, ProjectName: project.Name, Policy: policy,
 			Conversation: conversation, AIPersona: persona, Files: files, Programs: programs, MCPServers: mcpServers,
+			Skills: skills, TraceInsights: traceInsights,
 			Results: plannerResults, Turn: turnNo, WorkDir: root,
 		})
 		if (planErr != nil || (len(turn.ToolCalls) == 0 && strings.TrimSpace(turn.Final) == "")) &&
@@ -610,13 +625,19 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 				avatarAction := detectFallbackAIAvatarAction(q.RequestText, media)
 				if err = m.finishSuccessWithPersona(q, strings.TrimSpace(res.Content), AgentPlannerTurn{}, avatarAction, media); err != nil {
 					m.finishError(q, AIExecutionError{Code: "AGENT_STORAGE_FAILED", Public: "작업 결과를 저장하지 못했습니다."})
+				} else {
+					traceOutcome = "success"
 				}
 				return
 			}
 		}
 		if planErr != nil {
 			if len(results) > 0 && ctx.Err() == nil {
+				traceOutcome = "stalled"
 				break
+			}
+			if errors.Is(ctx.Err(), context.Canceled) {
+				traceOutcome = "canceled"
 			}
 			m.finishError(q, planErr)
 			return
@@ -631,12 +652,17 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 			fallbackAvatar := detectFallbackAIAvatarAction(q.RequestText, media)
 			if err = m.finishSuccessWithPersona(q, final, turn, fallbackAvatar, media); err != nil {
 				m.finishError(q, AIExecutionError{Code: "AGENT_STORAGE_FAILED", Public: "작업 결과를 저장하지 못했습니다."})
+			} else {
+				traceOutcome = "success"
 			}
 			return
 		}
 		stalled := false
 		for idx, call := range turn.ToolCalls {
 			if err = m.checkPermission(q); err != nil {
+				if errors.Is(err, context.Canceled) {
+					traceOutcome = "canceled"
+				}
 				m.finishError(q, err)
 				return
 			}
@@ -644,12 +670,44 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 				results = append(results, prior)
 				continue
 			}
+			verdict := loopGuard.checkCall(call)
+			if verdict.Blocked {
+				blockedRes := AgentToolResult{
+					ID:      call.ID,
+					Name:    call.Name,
+					OK:      false,
+					Summary: "루프 가드 차단: " + verdict.Reason,
+					Output:  "반복 호출 패턴이 지속되어 안전을 위해 도구 실행을 중단했습니다. 지금까지 수집한 결과로 답변을 정리하세요.",
+				}
+				results = append(results, blockedRes)
+				_ = m.saveToolResult(q.ID, call, blockedRes)
+				traceRec.recordTool(call.Name, 0, false, blockedRes.Summary)
+				traceOutcome = "stalled"
+				stalled = true
+				break
+			}
 			stepNote := formatAgentToolStartNote(call)
 			if len(turn.ToolCalls) > 1 {
 				stepNote = fmt.Sprintf("(%d/%d) %s", idx+1, len(turn.ToolCalls), stepNote)
 			}
 			m.updateProgress(q.ID, agentRunning, turnNo, len(results), stepNote)
+			toolStart := time.Now()
 			result := m.executeTool(ctx, q, project, call)
+			toolDur := time.Since(toolStart)
+			var flagged bool
+			result, flagged = annotateUntrustedToolOutput(result)
+			if flagged {
+				traceRec.injectionFlagged++
+			}
+			if verdict.Warned {
+				warnMsg := "[루프 가드 경고: " + verdict.Reason + " 동일한 호출이나 순환을 멈추고 전략을 바꾸거나 지금까지의 결과로 마무리하세요.]"
+				if strings.TrimSpace(result.Output) != "" {
+					result.Output += "\n\n" + warnMsg
+				} else {
+					result.Output = warnMsg
+				}
+			}
+			traceRec.recordTool(call.Name, toolDur, result.OK, result.Summary)
 			results = append(results, result)
 			if err = m.saveToolResult(q.ID, call, result); err != nil {
 				m.finishError(q, AIExecutionError{Code: "AGENT_STORAGE_FAILED", Public: "도구 실행 결과를 저장하지 못했습니다."})
@@ -664,6 +722,7 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 					failStreak = 1
 				}
 				if failStreak >= maxIdenticalFailedToolStreak {
+					traceOutcome = "stalled"
 					stalled = true
 					break
 				}
@@ -672,6 +731,9 @@ func (m *agentJobManager) execute(ctx context.Context, q AgentJob) {
 				failStreak = 0
 			}
 			if ctx.Err() != nil {
+				if errors.Is(ctx.Err(), context.Canceled) {
+					traceOutcome = "canceled"
+				}
 				m.finishError(q, ctx.Err())
 				return
 			}
@@ -851,6 +913,18 @@ func formatAgentToolStartNote(call AgentToolCall) string {
 	case "mcp.call":
 		// Never log call.Content which may contain sensitive tool arguments.
 		return fmt.Sprintf("MCP 도구 실행 중: %s / %s", compactSnippet(call.Target, 32), compactSnippet(call.Action, 40))
+	case "agent.think":
+		return "🧠 작업 전략·단계 정리 중…"
+	case "memory.manage":
+		return "🧠 개인 기억 관리 중 (" + compactSnippet(call.Action, 16) + ")"
+	case "skill.list":
+		return "📚 사용 가능한 스킬 목록 조회 중…"
+	case "skill.load":
+		return "📖 스킬 지침 불러오는 중: " + compactSnippet(call.Target, 40)
+	case "skill.save":
+		return "💾 재사용 스킬 저장 중: " + compactSnippet(call.Target, 40)
+	case "skill.delete":
+		return "🗑️ 스킬 삭제 중: " + compactSnippet(call.Target, 40)
 	default:
 		return "도구 실행 중: " + call.Name
 	}
@@ -1041,6 +1115,30 @@ func validateAgentToolCall(call AgentToolCall) error {
 		if strings.TrimSpace(call.Target) == "" || strings.TrimSpace(call.Action) == "" || call.Path != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
 			return bad("mcp.call 인자가 올바르지 않습니다.")
 		}
+	case "agent.think":
+		if (strings.TrimSpace(call.Content) == "" && strings.TrimSpace(call.Target) == "") || call.Path != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
+			return bad("agent.think 인자가 올바르지 않습니다.")
+		}
+	case "memory.manage":
+		if call.Path != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
+			return bad("memory.manage 인자가 올바르지 않습니다.")
+		}
+	case "skill.list":
+		if call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
+			return bad("skill.list 인자가 올바르지 않습니다.")
+		}
+	case "skill.load":
+		if strings.TrimSpace(call.Target) == "" || call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
+			return bad("skill.load 인자가 올바르지 않습니다.")
+		}
+	case "skill.save":
+		if strings.TrimSpace(call.Target) == "" || strings.TrimSpace(call.Content) == "" || call.Path != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
+			return bad("skill.save 인자가 올바르지 않습니다.")
+		}
+	case "skill.delete":
+		if strings.TrimSpace(call.Target) == "" || call.Path != "" || call.Content != "" || len(call.Args) != 0 || call.Output != "" || call.ProgramID != "" || call.Hours != 0 || call.Limit != 0 || hasScheduleToolArgs(call) {
+			return bad("skill.delete 인자가 올바르지 않습니다.")
+		}
 	default:
 		return bad("허용되지 않은 도구입니다.")
 	}
@@ -1106,12 +1204,24 @@ func (m *agentJobManager) executeTool(ctx context.Context, q AgentJob, project A
 		return m.toolMCPListTools(ctx, q, call)
 	case "mcp.call":
 		return m.toolMCPCall(ctx, q, call)
+	case "agent.think":
+		return m.toolAgentThink(call)
+	case "memory.manage":
+		return m.toolMemoryManage(q, call)
+	case "skill.save":
+		return m.toolSkillSave(q, call)
+	case "skill.delete":
+		return m.toolSkillDelete(q, call)
 	}
 	root, err := m.app.projectRoot(project)
 	if err != nil {
 		return failResult("프로젝트 경로를 확인하지 못했습니다.")
 	}
 	switch call.Name {
+	case "skill.list":
+		return m.toolSkillList(q, root, call)
+	case "skill.load":
+		return m.toolSkillLoad(q, root, call)
 	case "workspace.list":
 		files, e := listWorkspace(root)
 		if e != nil {
